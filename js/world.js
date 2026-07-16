@@ -1,0 +1,393 @@
+// ============================================================
+// OurCraft - 世界管理器 (区块加载/卸载, 方块操作, 射线检测)
+// ============================================================
+import * as THREE from 'three';
+import * as C from './config.js';
+import { Noise } from './noise.js';
+import { Chunk } from './chunk.js';
+import { BLOCKS, getAtlasCanvas, ATLAS_COLS, TEX_COUNT } from './blocks.js';
+import { getBiomeAt, getHeightAt, generateTerrain, generateFeatures, WATER_LEVEL } from './biomes.js';
+import { generateStructures } from './structures.js';
+import { spawnEntitiesForChunk, createEntity } from './entities.js';
+import * as Storage from './storage.js';
+
+const FACE_NORMALS = [
+  [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]
+];
+
+let _entityId = 1;
+
+export class World {
+  constructor(scene, seed, dimConfig) {
+    this.scene = scene;
+    this.seed = seed;
+    this.dimConfig = dimConfig;
+    this.dimension = dimConfig.dimension;
+    this.noise = new Noise(seed + this.dimension * 7919);
+    this.structNoise = new Noise(seed + this.dimension * 7919 + 42);
+    this.chunks = new Map();
+    this.entities = new Map();
+    this.entityList = [];
+    this.pendingChunks = [];
+    this.maxLoadsPerFrame = 2;
+    this.time = 0;
+    this._storageCache = new Map();
+    this._initMaterials();
+  }
+
+  _initMaterials() {
+    const canvas = getAtlasCanvas();
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.flipY = false;
+    texture.colorSpace = THREE.SRGBColorSpace;
+
+    this.material = new THREE.MeshLambertMaterial({
+      map: texture,
+      vertexColors: true,
+      alphaTest: 0.15,
+      side: THREE.FrontSide,
+    });
+
+    this.transMaterial = new THREE.MeshLambertMaterial({
+      map: texture,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    this.crossMaterial = new THREE.MeshLambertMaterial({
+      map: texture,
+      vertexColors: true,
+      alphaTest: 0.15,
+      side: THREE.DoubleSide,
+    });
+  }
+
+  key(cx, cz) { return cx + ',' + cz; }
+
+  getChunk(cx, cz) { return this.chunks.get(this.key(cx, cz)); }
+
+  getOrCreateChunk(cx, cz) {
+    let chunk = this.getChunk(cx, cz);
+    if (!chunk) {
+      chunk = new Chunk(this, cx, cz);
+      this.chunks.set(this.key(cx, cz), chunk);
+
+      const cacheKey = `${cx},${cz}`;
+      const stored = this._storageCache.get(cacheKey);
+      if (stored) {
+        this._storageCache.delete(cacheKey);
+        chunk.data = stored.data;
+        chunk.biomeMap = stored.biomeMap;
+        chunk.heightMap = stored.heightMap;
+        chunk.modified = stored.modified || false;
+        chunk.generated = true;
+      } else {
+        this._generateChunk(chunk);
+      }
+
+      this.scene.add(chunk.group);
+
+      const entityCacheKey = `${cacheKey}:e`;
+      const storedEntities = this._storageCache.get(entityCacheKey);
+      if (storedEntities) {
+        this._storageCache.delete(entityCacheKey);
+        for (const ed of storedEntities) {
+          try {
+            const e = createEntity(ed.t, ed.x, ed.y, ed.z);
+            e.health = ed.hp;
+            e.rotation = ed.r;
+            e.isHostile = !!ed.ih;
+            e.spawnX = ed.sx; e.spawnY = ed.sy; e.spawnZ = ed.sz;
+            this.spawnEntity(e);
+          } catch (_) {}
+        }
+      }
+    }
+    return chunk;
+  }
+
+  _generateChunk(chunk) {
+    if (this.dimConfig.generateTerrain) {
+      this.dimConfig.generateTerrain(chunk, this.noise);
+    } else {
+      generateTerrain(chunk, this.noise);
+    }
+    try {
+      if (this.dimConfig.generateFeatures) {
+        this.dimConfig.generateFeatures(this, chunk, this.noise);
+      } else {
+        generateFeatures(this, chunk, this.noise);
+      }
+    } catch (e) {
+      console.warn(`[World] generateFeatures failed for chunk(${chunk.cx},${chunk.cz}):`, e.message);
+    }
+    try {
+      if (this.dimension === C.DIM.OVERWORLD) {
+        generateStructures(this, chunk, this.noise);
+      }
+    } catch (e) {
+      console.warn(`[World] generateStructures failed for chunk(${chunk.cx},${chunk.cz}):`, e.message);
+    }
+    try {
+      if (this.dimension === C.DIM.OVERWORLD || this.dimension === C.DIM.NETHER ||
+          this.dimension === C.DIM.HEAVEN || this.dimension === C.DIM.TWILIGHT) {
+        spawnEntitiesForChunk(this, chunk);
+      }
+    } catch (e) {
+      console.warn(`[World] spawnEntities failed for chunk(${chunk.cx},${chunk.cz}):`, e.message);
+    }
+    chunk.dirty = true;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dz === 0) continue;
+        const nb = this.getChunk(chunk.cx + dx, chunk.cz + dz);
+        if (nb && nb.generated) nb.dirty = true;
+      }
+    }
+  }
+
+  getBlock(x, y, z) {
+    if (y < 0 || y >= C.CHUNK_HEIGHT) return C.B.AIR;
+    const cx = Math.floor(x / C.CHUNK_SIZE);
+    const cz = Math.floor(z / C.CHUNK_SIZE);
+    const chunk = this.getChunk(cx, cz);
+    if (!chunk) return C.B.AIR;
+    if (!chunk.generated) return C.B.STONE;
+    return chunk.getBlock(x - cx * C.CHUNK_SIZE, y, z - cz * C.CHUNK_SIZE);
+  }
+
+  setBlock(x, y, z, id, updateMesh = true) {
+    if (y < 0 || y >= C.CHUNK_HEIGHT) return;
+    const cx = Math.floor(x / C.CHUNK_SIZE);
+    const cz = Math.floor(z / C.CHUNK_SIZE);
+    let chunk = this.getChunk(cx, cz);
+    if (!chunk) {
+      if (!updateMesh) return;
+      chunk = this.getOrCreateChunk(cx, cz);
+    }
+    const lx = x - cx * C.CHUNK_SIZE;
+    const lz = z - cz * C.CHUNK_SIZE;
+    chunk.setBlock(lx, y, lz, id);
+    if (updateMesh) {
+      this._remesh(chunk);
+      if (lx === 0) this._remeshAt(cx - 1, cz);
+      if (lx === C.CHUNK_SIZE - 1) this._remeshAt(cx + 1, cz);
+      if (lz === 0) this._remeshAt(cx, cz - 1);
+      if (lz === C.CHUNK_SIZE - 1) this._remeshAt(cx, cz + 1);
+    }
+  }
+
+  _remeshAt(cx, cz) {
+    const c = this.getChunk(cx, cz);
+    if (c) this._remesh(c);
+  }
+
+  _remesh(chunk) {
+    if (chunk.dirty) {
+      chunk.buildMesh(this.material, this.transMaterial, this.crossMaterial);
+    }
+  }
+
+  update(playerX, playerZ) {
+    const pcx = Math.floor(playerX / C.CHUNK_SIZE);
+    const pcz = Math.floor(playerZ / C.CHUNK_SIZE);
+    const RD = C.RENDER_DISTANCE;
+
+    // 收集需要加载的区块
+    for (let dz = -RD; dz <= RD; dz++) {
+      for (let dx = -RD; dx <= RD; dx++) {
+        const d2 = dx * dx + dz * dz;
+        if (d2 > RD * RD) continue;
+        const cx = pcx + dx, cz = pcz + dz;
+        if (!this.getChunk(cx, cz) && !this.pendingChunks.some(p => p[0] === cx && p[1] === cz)) {
+          this.pendingChunks.push([cx, cz, d2]);
+          const dataLen = C.CHUNK_SIZE * C.CHUNK_HEIGHT * C.CHUNK_SIZE;
+          Storage.preloadChunk(this.seed, this.dimension, cx, cz, dataLen, this._storageCache);
+        }
+      }
+    }
+    this.pendingChunks.sort((a, b) => a[2] - b[2]);
+
+    // 加载区块 (每帧限制)
+    let loaded = 0;
+    while (loaded < this.maxLoadsPerFrame && this.pendingChunks.length > 0) {
+      const [cx, cz] = this.pendingChunks.shift();
+      if (this.getChunk(cx, cz)) continue;
+      if (Math.abs(cx - pcx) > RD || Math.abs(cz - pcz) > RD) continue;
+      const chunk = this.getOrCreateChunk(cx, cz);
+      this._remesh(chunk);
+      loaded++;
+    }
+
+    // 重新网格化脏区块
+    let meshCount = 0;
+    for (const chunk of this.chunks.values()) {
+      if (chunk.dirty && meshCount < 8) {
+        this._remesh(chunk);
+        meshCount++;
+      }
+    }
+
+    // 卸载远区块
+    const ul = RD + 2;
+    const unloadChunks = [];
+    for (const [k, chunk] of this.chunks) {
+      if (Math.abs(chunk.cx - pcx) > ul || Math.abs(chunk.cz - pcz) > ul) {
+        unloadChunks.push({ k, chunk });
+      }
+    }
+    for (const { k, chunk } of unloadChunks) {
+      const ecx = chunk.cx, ecz = chunk.cz;
+      const toRemove = this.entityList.filter(e => {
+        if (e.aiType === 'projectile') return false;
+        const ex = Math.floor(e.position.x / C.CHUNK_SIZE);
+        const ez = Math.floor(e.position.z / C.CHUNK_SIZE);
+        return ex === ecx && ez === ecz;
+      });
+      if (chunk.modified || toRemove.length > 0) {
+        Storage.queueChunkSave(this.seed, this.dimension, ecx, ecz, chunk);
+        Storage.queueEntitySave(this.seed, this.dimension, ecx, ecz, toRemove);
+      }
+      for (const e of toRemove) {
+        if (e.mesh) this.scene.remove(e.mesh);
+        this.entities.delete(e.id);
+        e.dead = true;
+      }
+      this.entityList = this.entityList.filter(e => !e.dead);
+      this.scene.remove(chunk.group);
+      chunk.dispose();
+      this.chunks.delete(k);
+    }
+
+    // 清理过期的待加载列表
+    this.pendingChunks = this.pendingChunks.filter(([cx, cz]) =>
+      Math.abs(cx - pcx) <= RD && Math.abs(cz - pcz) <= RD
+    );
+  }
+
+  raycast(origin, dir, maxDist) {
+    let x = Math.floor(origin.x), y = Math.floor(origin.y), z = Math.floor(origin.z);
+    const sx = dir.x > 0 ? 1 : (dir.x < 0 ? -1 : 0);
+    const sy = dir.y > 0 ? 1 : (dir.y < 0 ? -1 : 0);
+    const sz = dir.z > 0 ? 1 : (dir.z < 0 ? -1 : 0);
+    const dx = sx !== 0 ? Math.abs(1 / dir.x) : Infinity;
+    const dy = sy !== 0 ? Math.abs(1 / dir.y) : Infinity;
+    const dz = sz !== 0 ? Math.abs(1 / dir.z) : Infinity;
+    let mx = sx > 0 ? (x + 1 - origin.x) / dir.x : sx < 0 ? (origin.x - x) / -dir.x : Infinity;
+    let my = sy > 0 ? (y + 1 - origin.y) / dir.y : sy < 0 ? (origin.y - y) / -dir.y : Infinity;
+    let mz = sz > 0 ? (z + 1 - origin.z) / dir.z : sz < 0 ? (origin.z - z) / -dir.z : Infinity;
+
+    let face = -1, dist = 0;
+    let b = this.getBlock(x, y, z);
+    if (b !== C.B.AIR && !C.isLiquid(b)) {
+      return { x, y, z, face: -1, block: b, px: x, py: y, pz: z };
+    }
+    while (dist < maxDist) {
+      if (mx < my && mx < mz) {
+        x += sx; dist = mx; mx += dx; face = sx > 0 ? 1 : 0;
+      } else if (my < mz) {
+        y += sy; dist = my; my += dy; face = sy > 0 ? 3 : 2;
+      } else {
+        z += sz; dist = mz; mz += dz; face = sz > 0 ? 5 : 4;
+      }
+      b = this.getBlock(x, y, z);
+      if (b !== C.B.AIR && !C.isLiquid(b)) {
+        const [nx, ny, nz] = FACE_NORMALS[face];
+        return { x, y, z, face, block: b, px: x + nx, py: y + ny, pz: z + nz };
+      }
+    }
+    return null;
+  }
+
+  getBiomeAt(x, z) {
+    if (this.dimConfig.getBiomeAt) return this.dimConfig.getBiomeAt(this.noise, x, z);
+    return getBiomeAt(this.noise, x, z);
+  }
+
+  getHeightAt(x, z) {
+    const b = this.getBiomeAt(x, z);
+    if (this.dimConfig.getHeightAt) return this.dimConfig.getHeightAt(b, this.noise, x, z);
+    return getHeightAt(b, this.noise, x, z);
+  }
+
+  findSpawnPoint() {
+    const x = 8, z = 8;
+    const h = this.getHeightAt(x, z);
+    let y = Math.max(h + 2, (this.dimConfig.waterLevel || WATER_LEVEL) + 2);
+    for (let i = 0; i < 20; i++) {
+      const b0 = this.getBlock(x, y, z);
+      const b1 = this.getBlock(x, y + 1, z);
+      if (!C.isSolid(b0) && !C.isSolid(b1)) break;
+      y++;
+    }
+    return { x: x + 0.5, y, z: z + 0.5 };
+  }
+
+  // ---- 实体管理 ----
+  spawnEntity(entity) {
+    entity.id = _entityId++;
+    this.entities.set(entity.id, entity);
+    this.entityList.push(entity);
+    if (entity.mesh) this.scene.add(entity.mesh);
+    return entity.id;
+  }
+
+  removeEntity(id) {
+    const e = this.entities.get(id);
+    if (!e) return;
+    this.entities.delete(id);
+    this.entityList = this.entityList.filter(e2 => e2.id !== id);
+    if (e.mesh) this.scene.remove(e.mesh);
+  }
+
+  updateEntities(dt, player) {
+    for (const e of this.entityList) {
+      e.update(dt, this, player);
+    }
+    // 清理死亡实体
+    for (let i = this.entityList.length - 1; i >= 0; i--) {
+      const e = this.entityList[i];
+      if (e.dead) this.removeEntity(e.id);
+    }
+  }
+
+  getNearbyEntities(x, y, z, radius) {
+    const r2 = radius * radius;
+    return this.entityList.filter(e => {
+      const dx = e.position.x - x, dy = e.position.y - y, dz = e.position.z - z;
+      return dx * dx + dy * dy + dz * dz < r2;
+    });
+  }
+
+  clear() {
+    for (const [, chunk] of this.chunks) {
+      const toSave = this.entityList.filter(e => {
+        if (e.aiType === 'projectile') return false;
+        const ex = Math.floor(e.position.x / C.CHUNK_SIZE);
+        const ez = Math.floor(e.position.z / C.CHUNK_SIZE);
+        return ex === chunk.cx && ez === chunk.cz;
+      });
+      if (chunk.modified) {
+        Storage.queueChunkSave(this.seed, this.dimension, chunk.cx, chunk.cz, chunk);
+      }
+      if (toSave.length > 0) {
+        Storage.queueEntitySave(this.seed, this.dimension, chunk.cx, chunk.cz, toSave);
+      }
+      this.scene.remove(chunk.group);
+      chunk.dispose();
+    }
+    this.chunks.clear();
+    for (const e of this.entityList) {
+      if (e.mesh) this.scene.remove(e.mesh);
+    }
+    this.entities.clear();
+    this.entityList = [];
+    this.pendingChunks = [];
+    this._storageCache.clear();
+  }
+}

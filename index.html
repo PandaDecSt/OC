@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>OurCraft - 我的世界启发改版</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="ui"></div>
+  <div id="start-screen">
+    <div class="start-content">
+      <h1 class="game-title">OurCraft</h1>
+      <p class="game-subtitle">我的世界启发改版 · 西幻沙盒</p>
+      <div class="start-features">
+        <div class="feature-item">16种主世界生物群系</div>
+        <div class="feature-item">5个维度 (主世界/地狱/末地/天堂/暮色森林)</div>
+        <div class="feature-item">17种西幻结构 (城镇/村庄/港口/公会/神庙...)</div>
+        <div class="feature-item">21种实体 (动物/怪物/NPC/人类)</div>
+        <div class="feature-item">完整方块破坏/放置/物品栏系统</div>
+      </div>
+      <button id="start-btn">开始游戏</button>
+      <div class="start-hint">点击屏幕锁定鼠标 · WASD移动 · H传送维度</div>
+    </div>
+  </div>
+  <script type="module" src="js/game.js"></script>
+  <script type="module">
+    import { Game } from './js/game.js';
+
+    const startScreen = document.getElementById('start-screen');
+    const startBtn = document.getElementById('start-btn');
+    const canvas = document.getElementById('game-canvas');
+
+    let game = null;
+
+    startBtn.addEventListener('click', () => {
+      startScreen.style.opacity = '0';
+      setTimeout(() => { startScreen.style.display = 'none'; }, 500);
+
+      if (!game) {
+        try {
+          game = new Game(canvas);
+          game.start();
+        } catch (err) {
+          console.error(err);
+          const errDiv = document.createElement('div');
+          errDiv.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,0.9);color:#fff;padding:32px;border-radius:12px;text-align:center;max-width:500px;z-index:999;';
+          errDiv.innerHTML = '<h2 style="color:#f87171;margin-bottom:16px;">WebGL 不可用</h2>' +
+            '<p style="line-height:1.8;color:#ccc;">您的浏览器或环境不支持 WebGL。<br>OurCraft 需要 WebGL 才能运行。<br><br>请在支持 WebGL 的浏览器中打开此页面。<br>（如 Chrome、Firefox、Edge 桌面版）</p>' +
+            '<p style="margin-top:16px;color:#666;font-size:13px;">错误: ' + err.message + '</p>';
+          document.body.appendChild(errDiv);
+        }
+      }
+    });
+  </script>
+</body>
+</html>

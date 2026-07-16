@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OurCraft 音效资源管理器</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: #1a1a2e;
+            color: #fff;
+            min-height: 100vh;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #16213e, #0f3460);
+            padding: 20px;
+            border-bottom: 2px solid #e94560;
+        }
+        h1 { font-size: 1.8em; color: #e94560; }
+        .subtitle { color: #888; margin-top: 5px; }
+        
+        .tabs {
+            display: flex;
+            gap: 5px;
+            margin-top: 15px;
+        }
+        .tab {
+            padding: 10px 20px;
+            background: rgba(255,255,255,0.1);
+            border: none;
+            border-radius: 8px 8px 0 0;
+            color: #fff;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        .tab:hover { background: rgba(255,255,255,0.2); }
+        .tab.active { background: #e94560; }
+        
+        .container {
+            display: flex;
+            height: calc(100vh - 140px);
+        }
+        
+        .sidebar {
+            width: 280px;
+            background: #16213e;
+            padding: 15px;
+            overflow-y: auto;
+        }
+        
+        .resource-card {
+            background: rgba(255,255,255,0.05);
+            border-radius: 10px;
+            padding: 15px;
+            margin-bottom: 10px;
+            border: 1px solid rgba(255,255,255,0.1);
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        .resource-card:hover {
+            border-color: #e94560;
+            transform: translateX(5px);
+        }
+        .resource-card.selected {
+            border-color: #e94560;
+            background: rgba(233,69,96,0.2);
+        }
+        .resource-name { font-weight: 600; margin-bottom: 5px; }
+        .resource-meta { font-size: 12px; color: #888; }
+        .resource-license {
+            display: inline-block;
+            padding: 3px 8px;
+            background: #4ecdc4;
+            color: #000;
+            border-radius: 4px;
+            font-size: 10px;
+            margin-top: 5px;
+        }
+        
+        .main {
+            flex: 1;
+            padding: 20px;
+            overflow-y: auto;
+        }
+        
+        .section-title {
+            font-size: 1.3em;
+            color: #e94560;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        
+        .sound-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 10px;
+            margin-bottom: 30px;
+        }
+        
+        .sound-item {
+            background: rgba(255,255,255,0.05);
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid rgba(255,255,255,0.1);
+            transition: all 0.3s;
+        }
+        .sound-item:hover {
+            background: rgba(233,69,96,0.1);
+            border-color: #e94560;
+        }
+        .sound-name { font-size: 14px; margin-bottom: 5px; }
+        .sound-meta { font-size: 11px; color: #666; }
+        
+        .btn-play {
+            width: 100%;
+            padding: 8px;
+            margin-top: 8px;
+            background: #e94560;
+            border: none;
+            border-radius: 5px;
+            color: #fff;
+            cursor: pointer;
+            font-size: 12px;
+            transition: background 0.3s;
+        }
+        .btn-play:hover { background: #c73e54; }
+        
+        .download-section {
+            background: rgba(255,255,255,0.05);
+            padding: 20px;
+            border-radius: 12px;
+            margin-top: 20px;
+        }
+        
+        .btn-download {
+            display: inline-block;
+            padding: 12px 24px;
+            background: linear-gradient(135deg, #4ecdc4, #44a08d);
+            border: none;
+            border-radius: 25px;
+            color: #fff;
+            cursor: pointer;
+            font-size: 14px;
+            text-decoration: none;
+            margin: 5px;
+            transition: transform 0.3s;
+        }
+        .btn-download:hover { transform: scale(1.05); }
+        
+        .tutorial {
+            background: rgba(78, 205, 196, 0.1);
+            padding: 20px;
+            border-radius: 12px;
+            margin-top: 20px;
+            border-left: 4px solid #4ecdc4;
+        }
+        .tutorial h3 { color: #4ecdc4; margin-bottom: 10px; }
+        .tutorial ol { padding-left: 20px; }
+        .tutorial li { margin: 8px 0; line-height: 1.6; }
+        
+        .workflow {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 15px;
+            margin-top: 20px;
+        }
+        .workflow-step {
+            text-align: center;
+            padding: 15px;
+            background: rgba(255,255,255,0.05);
+            border-radius: 10px;
+        }
+        .workflow-step .number {
+            width: 40px;
+            height: 40px;
+            background: #e94560;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 10px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🎮 OurCraft 音效资源管理器</h1>
+        <p class="subtitle">专业音效资源下载与管理</p>
+        <div class="tabs">
+            <button class="tab active" onclick="showTab('resources')">📦 资源下载</button>
+            <button class="tab" onclick="showTab('tools')">🛠️ 制作工具</button>
+            <button class="tab" onclick="showTab('tutorial')">📚 制作教程</button>
+            <button class="tab" onclick="showTab('workflow')">⚡ 工作流</button>
+        </div>
+    </div>
+    
+    <div class="container">
+        <div class="sidebar">
+            <h3 style="margin-bottom: 15px;">免费资源站</h3>
+            
+            <div class="resource-card selected" onclick="selectResource('kenney')">
+                <div class="resource-name">🏆 Kenney Assets</div>
+                <div class="resource-meta">游戏专用，风格统一</div>
+                <div class="resource-license">CC0 完全免费</div>
+            </div>
+            
+            <div class="resource-card" onclick="selectResource('freesound')">
+                <div class="resource-name">🎵 Freesound</div>
+                <div class="resource-meta">60万+ 音效库</div>
+                <div class="resource-license">多种CC协议</div>
+            </div>
+            
+            <div class="resource-card" onclick="selectResource('komori')">
+                <div class="resource-name">🇯🇵 小森平音效</div>
+                <div class="resource-meta">1800+ 日系音效</div>
+                <div class="resource-license">CC0 免费商用</div>
+            </div>
+            
+            <div class="resource-card" onclick="selectResource('mixkit')">
+                <div class="resource-name">🎬 Mixkit</div>
+                <div class="resource-meta">高质量精选</div>
+                <div class="resource-license">免费商用</div>
+            </div>
+            
+            <div class="resource-card" onclick="selectResource('pixabay')">
+                <div class="resource-name">📸 Pixabay</div>
+                <div class="resource-meta">12万+ 音效</div>
+                <div class="resource-license">免版税</div>
+            </div>
+            
+            <div class="resource-card" onclick="selectResource('opengameart')">
+                <div class="resource-name">🎮 OpenGameArt</div>
+                <div class="resource-meta">游戏开发者社区</div>
+                <div class="resource-license">多种协议</div>
+            </div>
+        </div>
+        
+        <div class="main" id="mainContent">
+            <!-- 默认显示Kenney资源 -->
+            <div id="resources">
+                <h2 class="section-title">🏆 Kenney Audio Packs - 推荐下载</h2>
+                
+                <div class="sound-grid">
+                    <div class="sound-item">
+                        <div class="sound-name">Impact Sounds</div>
+                        <div class="sound-meta">打击音效 | 45个文件</div>
+                        <button class="btn-play" onclick="window.open('https://kenney.nl/assets/impact-sounds')">📥 下载</button>
+                    </div>
+                    
+                    <div class="sound-item">
+                        <div class="sound-name">UI Audio</div>
+                        <div class="sound-meta">界面音效 | 70个文件</div>
+                        <button class="btn-play" onclick="window.open('https://kenney.nl/assets/ui-audio')">📥 下载</button>
+                    </div>
+                    
+                    <div class="sound-item">
+                        <div class="sound-name">RPG Audio</div>
+                        <div class="sound-meta">RPG音效 | 100+文件</div>
+                        <button class="btn-play" onclick="window.open('https://kenney.nl/assets/rpg-audio')">📥 下载</button>
+                    </div>
+                    
+                    <div class="sound-item">
+                        <div class="sound-name">Sci-Fi Audio</div>
+                        <div class="sound-meta">科幻音效 | 80个文件</div>
+                        <button class="btn-play" onclick="window.open('https://kenney.nl/assets/sci-fi-audio')">📥 下载</button>
+                    </div>
+                    
+                    <div class="sound-item">
+                        <div class="sound-name">Transition Sounds</div>
+                        <div class="sound-meta">转场音效 | 30个文件</div>
+                        <button class="btn-play" onclick="window.open('https://kenney.nl/assets/transition-sounds')">📥 下载</button>
+                    </div>
+                    
+                    <div class="sound-item">
+                        <div class="sound-name">Vocal Sounds</div>
+                        <div class="sound-meta">人声音效 | 50个文件</div>
+                        <button class="btn-play" onclick="window.open('https://kenney.nl/assets/vocal-sounds')">📥 下载</button>
+                    </div>
+                </div>
+                
+                <div class="download-section">
+                    <h3 style="margin-bottom: 15px;">📦 OurCraft 需要的音效类型</h3>
+                    <p style="margin-bottom: 15px; color: #aaa;">根据游戏机制，你需要以下类别的音效：</p>
+                    
+                    <div class="sound-grid">
+                        <div class="sound-item">
+                            <div class="sound-name">🦶 脚步声</div>
+                            <div class="sound-meta">草地/石头/木头/沙子/雪地</div>
+                            <div class="sound-meta" style="color: #4ecdc4;">推荐: Kenney RPG Audio</div>
+                        </div>
+                        
+                        <div class="sound-item">
+                            <div class="sound-name">⛏️ 破坏声</div>
+                            <div class="sound-meta">石头/木头/泥土/玻璃/金属</div>
+                            <div class="sound-meta" style="color: #4ecdc4;">推荐: Kenney Impact Sounds</div>
+                        </div>
+                        
+                        <div class="sound-item">
+                            <div class="sound-name">⚔️ 战斗声</div>
+                            <div class="sound-meta">挥击/击中/弓箭/火球</div>
+                            <div class="sound-meta" style="color: #4ecdc4;">推荐: Kenney RPG Audio</div>
+                        </div>
+                        
+                        <div class="sound-item">
+                            <div class="sound-name">👾 怪物声</div>
+                            <div class="sound-meta">僵尸/骷髅/蜘蛛/末影人</div>
+                            <div class="sound-meta" style="color: #4ecdc4;">推荐: Freesound搜索</div>
+                        </div>
+                        
+                        <div class="sound-item">
+                            <div class="sound-name">🐄 动物声</div>
+                            <div class="sound-meta">猪/牛/羊/鸡/狼/马</div>
+                            <div class="sound-meta" style="color: #4ecdc4;">推荐: Freesound搜索</div>
+                        </div>
+                        
+                        <div class="sound-item">
+                            <div class="sound-name">🖱️ UI声</div>
+                            <div class="sound-meta">点击/悬停/菜单/物品</div>
+                            <div class="sound-meta" style="color: #4ecdc4;">推荐: Kenney UI Audio</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div id="tools" style="display:none;">
+                <h2 class="section-title">🛠️ 专业音效制作工具</h2>
+                
+                <div class="sound-grid">
+                    <div class="sound-item">
+                        <div class="sound-name">🎚️ Reaper (DAW)</div>
+                        <div class="sound-meta">$60 | 全功能DAW</div>
+                        <div class="sound-meta" style="color: #4ecdc4;">性价比最高</div>
+                        <button class="btn-play" onclick="window.open('https://reaper.fm')">📥 官网</button>
+                    </div>
+                    
+                    <div class="sound-item">
+                        <div class="sound-name">🎵 FL Studio</div>
+                        <div class="sound-meta">$99起 | 电子音乐/音效</div>
+                        <div class="sound-meta" style="color: #4ecdc4;">适合初学者</div>
+                        <button class="btn-play" onclick="window.open('https://www.image-line.com')">📥 官网</button>
+                    </div>
+                    
+                    <div class="sound-item">
+                        <div class="sound-name">🎮 GameSynth</div>
+                        <div class="sound-meta">$299 | 专业游戏音效</div>
+                        <div class="sound-meta" style="color: #e94560;">强烈推荐</div>
+                        <button class="btn-play" onclick="window.open('https://game-synth.com')">📥 官网</button>
+                    </div>
+                    
+                    <div class="sound-item">
+                        <div class="sound-name">🔫 Weaponiser</div>
+                        <div class="sound-meta">$399 | 武器/战斗音效</div>
+                        <div class="sound-meta" style="color: #e94560;">专业级</div>
+                        <button class="btn-play" onclick="window.open('https://www.krotosaudio.com/weaponiser/')">📥 官网</button>
+                    </div>
+                    
+                    <div class="sound-item">
+                        <div class="sound-name">🐉 Dehumaniser 2</div>
+                        <div class="sound-meta">$199 | 怪物/生物音效</div>
+                        <div class="sound-meta" style="color: #e94560;">怪物专用</div>
+                        <button class="btn-play" onclick="window.open('https://www.krotosaudio.com/dehumaniser-2/')">📥 官网</button>
+                    </div>
+                    
+                    <div class="sound-item">
+                        <div class="sound-name">🆓 Audacity</div>
+                        <div class="sound-meta">免费 | 基础编辑</div>
+                        <div class="sound-meta" style="color: #4ecdc4;">入门必备</div>
+                        <button class="btn-play" onclick="window.open('https://www.audacityteam.org')">📥 官网</button>
+                    </div>
+                </div>
+            </div>
+            
+            <div id="tutorial" style="display:none;">
+                <h2 class="section-title">📚 音效制作教程</h2>
+                
+                <div class="tutorial">
+                    <h3>🎯 快速开始：5分钟制作你的第一个音效</h3>
+                    <ol>
+                        <li><strong>下载基础素材</strong> - 从 Kenney 下载 Impact Sounds 包</li>
+                        <li><strong>打开 Audacity</strong> - 导入一个撞击音效</li>
+                        <li><strong>调整音高</strong> - 效果 > 改变音高 > 半音: -3（变低沉）</li>
+                        <li><strong>添加效果</strong> - 效果 > 延迟 > 添加轻微回声</li>
+                        <li><strong>导出</strong> - 文件 > 导出为 WAV 或 OGG</li>
+                    </ol>
+                </div>
+                
+                <div class="tutorial" style="margin-top: 20px;">
+                    <h3>🎮 OurCraft 音效制作要点</h3>
+                    <ol>
+                        <li><strong>脚步声</strong> - 需要5种材质变体，每种3-5个随机变体避免重复</li>
+                        <li><strong>破坏声</strong> - 石头要脆，木头要闷，玻璃要尖锐</li>
+                        <li><strong>怪物声</strong> - 僵尸低沉，骷髅嘎吱，蜘蛛嘶嘶</li>
+                        <li><strong>环境音</strong> - 循环播放，音量要低，不能抢戏</li>
+                        <li><strong>UI音效</strong> - 短促清晰，100ms以内最佳</li>
+                    </ol>
+                </div>
+                
+                <div class="tutorial" style="margin-top: 20px;">
+                    <h3>🔧 进阶技巧</h3>
+                    <ol>
+                        <li><strong>音效分层</strong> - 一个好音效通常由2-3层叠加（低频+主体+高频）</li>
+                        <li><strong>随机变体</strong> - 同一动作准备3-5个音效随机播放</li>
+                        <li><strong>3D空间</strong> - 远处音量小+高频衰减+混响增加</li>
+                        <li><strong>动态响应</strong> - 根据伤害/距离调整音高和音量</li>
+                    </ol>
+                </div>
+            </div>
+            
+            <div id="workflow" style="display:none;">
+                <h2 class="section-title">⚡ 音效制作工作流</h2>
+                
+                <div class="workflow">
+                    <div class="workflow-step">
+                        <div class="number">1</div>
+                        <h4>收集素材</h4>
+                        <p>从免费资源站下载基础音效</p>
+                    </div>
+                    
+                    <div class="workflow-step">
+                        <div class="number">2</div>
+                        <h4>后期处理</h4>
+                        <p>降噪、EQ、压缩、标准化</p>
+                    </div>
+                    
+                    <div class="workflow-step">
+                        <div class="number">3</div>
+                        <h4>生成变体</h4>
+                        <p>变速、变调、叠加、混响</p>
+                    </div>
+                    
+                    <div class="workflow-step">
+                        <div class="number">4</div>
+                        <h4>导出集成</h4>
+                        <p>OGG格式，导入游戏</p>
+                    </div>
+                </div>
+                
+                <div class="tutorial" style="margin-top: 30px;">
+                    <h3>📋 完整工作流详解</h3>
+                    <ol>
+                        <li><strong>需求分析</strong> - 根据SOUND_DESIGN.md列出所有需要的音效</li>
+                        <li><strong>素材收集</strong> - 从Kenney/Freesound下载相关音效</li>
+                        <li><strong>初步筛选</strong> - 挑选质量最好的作为基础</li>
+                        <li><strong>后期处理</strong>：
+                            <ul>
+                                <li>降噪（Audacity: 效果 > 降噪）</li>
+                                <li>标准化（效果 > 音量 > 标准化）</li>
+                                <li>均衡器（调整频率响应）</li>
+                                <li>压缩（控制动态范围）</li>
+                            </ul>
+                        </li>
+                        <li><strong>变体生成</strong>：
+                            <ul>
+                                <li>变速（效果 > 改变速度）</li>
+                                <li>变调（效果 > 改变音高）</li>
+                                <li>叠加（多个音效混合）</li>
+                                <li>时间拉伸（效果 > 时间拉伸）</li>
+                            </ul>
+                        </li>
+                        <li><strong>质量检查</strong> - 在游戏中实际测试效果</li>
+                        <li><strong>格式转换</strong> - 导出为OGG格式（推荐160kbps）</li>
+                        <li><strong>命名规范</strong> - 使用统一命名如 footstep_grass_01.wav</li>
+                    </ol>
+                </div>
+                
+                <div class="download-section" style="margin-top: 20px;">
+                    <h3>🚀 立即开始</h3>
+                    <p style="margin: 15px 0; color: #aaa;">点击下方按钮下载推荐的音效资源包：</p>
+                    <a href="https://kenney.nl/assets?type=audio" class="btn-download" target="_blank">📦 下载 Kenney Audio</a>
+                    <a href="https://freesound.org/search/?q=minecraft" class="btn-download" target="_blank">🔍 搜索 Minecraft 音效</a>
+                    <a href="https://taira-komori.jpn.org/freesoundcn.html" class="btn-download" target="_blank">🇯🇵 小森平音效</a>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        function showTab(tabName) {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            event.target.classList.add('active');
+            
+            document.querySelectorAll('#resources, #tools, #tutorial, #workflow').forEach(el => {
+                el.style.display = 'none';
+            });
+            document.getElementById(tabName).style.display = 'block';
+        }
+        
+        function selectResource(id) {
+            document.querySelectorAll('.resource-card').forEach(c => c.classList.remove('selected'));
+            event.currentTarget.classList.add('selected');
+            
+            const urls = {
+                kenney: 'https://kenney.nl/assets?type=audio',
+                freesound: 'https://freesound.org',
+                komori: 'https://taira-komori.jpn.org/freesoundcn.html',
+                mixkit: 'https://mixkit.co/free-sound-effects/',
+                pixabay: 'https://pixabay.com/sound-effects/',
+                opengameart: 'https://opengameart.org'
+            };
+            
+            if (urls[id]) {
+                window.open(urls[id], '_blank');
+            }
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,606 @@
+// ============================================================
+// OurCraft - 主游戏循环 (场景/输入/UI/昼夜/维度切换)
+// ============================================================
+import * as THREE from 'three';
+import * as C from './config.js';
+import { World } from './world.js';
+import { Player } from './player.js';
+import { DIM_CONFIGS } from './dimensions.js';
+import { BLOCKS, getAtlasCanvas } from './blocks.js';
+import * as Storage from './storage.js';
+
+// 主世界配置
+const OVERWORLD_CONFIG = {
+  dimension: C.DIM.OVERWORLD,
+  skyColor: 0x87CEEB,
+  fogColor: 0xC8D8E8,
+  fogDensity: 0.008,
+  ambientLight: 0.55,
+  sunColor: 0xFFFFE0,
+  sunIntensity: 0.8,
+  waterLevel: 32,
+  hasSky: true,
+  gravity: 1.0,
+};
+
+export class Game {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.running = false;
+    this.lastTime = 0;
+    this.seed = C.WORLD_SEED;
+    this.currentDim = C.DIM.OVERWORLD;
+
+    // 输入状态
+    this.input = {
+      forward: false, back: false, left: false, right: false,
+      jump: false, sneak: false, sprint: false,
+      mouseLeft: false, mouseRight: false,
+    };
+
+    this._initRenderer();
+    this._initScene();
+    this._initWorld(C.DIM.OVERWORLD);
+    this._initPlayer();
+    this._initLights();
+    this._initInput();
+    this._initUI();
+
+    // 坐标显示更新计时器
+    this._uiUpdateTimer = 0;
+    this._autoSaveTimer = 0;
+    this._storageReady = false;
+
+  }
+
+  _initRenderer() {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+  }
+
+  _initScene() {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(OVERWORLD_CONFIG.skyColor);
+    this.scene.fog = new THREE.FogExp2(OVERWORLD_CONFIG.fogColor, OVERWORLD_CONFIG.fogDensity);
+
+    this.camera = new THREE.PerspectiveCamera(
+      75, window.innerWidth / window.innerHeight, 0.1, 500
+    );
+  }
+
+  _getDimConfig(dim) {
+    if (dim === C.DIM.OVERWORLD) return OVERWORLD_CONFIG;
+    return DIM_CONFIGS[dim];
+  }
+
+  _initWorld(dim) {
+    const config = this._getDimConfig(dim);
+    if (this.world) this.world.clear();
+    this.world = new World(this.scene, this.seed, config);
+    this.currentDim = dim;
+
+    // 设置天空/雾
+    this.scene.background = new THREE.Color(config.skyColor);
+    this.scene.fog = new THREE.FogExp2(config.fogColor, config.fogDensity || 0.008);
+  }
+
+  _initPlayer() {
+    this.player = new Player(this.camera, this.world);
+    const spawn = this.world.findSpawnPoint();
+    this.player.position.set(spawn.x, spawn.y, spawn.z);
+    this.camera.add(this.player.blockHighlight);
+    this.scene.add(this.camera);
+  }
+
+  _initLights() {
+    this.ambientLight = new THREE.AmbientLight(0xffffff, OVERWORLD_CONFIG.ambientLight);
+    this.scene.add(this.ambientLight);
+
+    this.sunLight = new THREE.DirectionalLight(OVERWORLD_CONFIG.sunColor, OVERWORLD_CONFIG.sunIntensity);
+    this.sunLight.position.set(50, 100, 30);
+    this.scene.add(this.sunLight);
+
+    this.hemisphereLight = new THREE.HemisphereLight(0x88aaff, 0x554433, 0.3);
+    this.scene.add(this.hemisphereLight);
+  }
+
+  _updateLights() {
+    const config = this._getDimConfig(this.currentDim);
+    this.ambientLight.intensity = config.ambientLight;
+    this.sunLight.color.setHex(config.sunColor);
+    this.sunLight.intensity = config.sunIntensity;
+
+    // 昼夜循环 (仅主世界和有天空的维度)
+    if (config.hasSky) {
+      const t = this.world.time;
+      const dayFactor = Math.sin(t * 0.05) * 0.5 + 0.5;
+      this.sunLight.intensity = config.sunIntensity * (0.2 + dayFactor * 0.8);
+      this.ambientLight.intensity = config.ambientLight * (0.4 + dayFactor * 0.6);
+
+      // 太阳位置
+      const angle = t * 0.05;
+      this.sunLight.position.set(
+        Math.cos(angle) * 100,
+        Math.sin(angle) * 100 + 20,
+        30
+      );
+    }
+  }
+
+  _initInput() {
+    // 键盘
+    window.addEventListener('keydown', (e) => this._onKeyDown(e));
+    window.addEventListener('keyup', (e) => this._onKeyUp(e));
+
+    // 鼠标
+    this.canvas.addEventListener('click', () => {
+      if (!document.pointerLockElement) {
+        this.canvas.requestPointerLock();
+      }
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      this.pointerLocked = document.pointerLockElement === this.canvas;
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (!this.pointerLocked) return;
+      const sens = 0.002;
+      this.player.rotation.yaw -= e.movementX * sens;
+      this.player.rotation.pitch -= e.movementY * sens;
+      this.player.rotation.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.player.rotation.pitch));
+    });
+
+    document.addEventListener('mousedown', (e) => {
+      if (!this.pointerLocked) return;
+      if (e.button === 0) {
+        this.input.mouseLeft = true;
+        this.player.breakBlock(this.world);
+      } else if (e.button === 2) {
+        this.input.mouseRight = true;
+        this.player.placeBlock(this.world);
+      }
+    });
+
+    document.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.input.mouseLeft = false;
+      if (e.button === 2) this.input.mouseRight = false;
+    });
+
+    document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // 滚轮切换槽位
+    window.addEventListener('wheel', (e) => {
+      if (!this.pointerLocked) return;
+      this.player.cycleSlot(e.deltaY > 0 ? 1 : -1);
+      this._updateHotbar();
+    });
+
+    // 窗口大小
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  }
+
+  _onKeyDown(e) {
+    switch (e.code) {
+      case 'KeyW': this.input.forward = true; break;
+      case 'KeyS': this.input.back = true; break;
+      case 'KeyA': this.input.left = true; break;
+      case 'KeyD': this.input.right = true; break;
+      case 'Space': this.input.jump = true; e.preventDefault(); break;
+      case 'ShiftLeft': this.input.sneak = true; break;
+      case 'ControlLeft': this.input.sprint = true; break;
+      case 'KeyF': this.player.toggleFly(); break;
+      case 'Digit1': case 'Digit2': case 'Digit3':
+      case 'Digit4': case 'Digit5': case 'Digit6':
+      case 'Digit7': case 'Digit8': case 'Digit9':
+        this.player.selectSlot(parseInt(e.code.slice(5)) - 1);
+        this._updateHotbar();
+        break;
+      case 'KeyG':
+        this._switchDimension((this.currentDim + 1) % 5);
+        break;
+      case 'KeyH':
+        // 切换到指定维度
+        this._showDimMenu();
+        break;
+      case 'KeyE':
+        this._toggleInventory();
+        break;
+      case 'KeyR':
+        // 随机传送
+        this._teleportRandom();
+        break;
+    }
+  }
+
+  _onKeyUp(e) {
+    switch (e.code) {
+      case 'KeyW': this.input.forward = false; break;
+      case 'KeyS': this.input.back = false; break;
+      case 'KeyA': this.input.left = false; break;
+      case 'KeyD': this.input.right = false; break;
+      case 'Space': this.input.jump = false; break;
+      case 'ShiftLeft': this.input.sneak = false; break;
+      case 'ControlLeft': this.input.sprint = false; break;
+    }
+  }
+
+  _switchDimension(dim) {
+    if (dim === this.currentDim) return;
+    this._savePlayerState();
+    Storage.flush();
+    this._initWorld(dim);
+    this.player.world = this.world;
+    const spawn = this.world.findSpawnPoint();
+    this.player.position.set(spawn.x, spawn.y, spawn.z);
+    this.player.velocity.set(0, 0, 0);
+    this._updateLights();
+    this._showDimMessage();
+  }
+
+  _teleportRandom() {
+    const x = (Math.random() - 0.5) * 200;
+    const z = (Math.random() - 0.5) * 200;
+    const h = this.world.getHeightAt(Math.floor(x), Math.floor(z));
+    this.player.position.set(x + 0.5, h + 2, z + 0.5);
+    this.player.velocity.set(0, 0, 0);
+  }
+
+  _showDimMenu() {
+    const dims = [
+      { id: 0, name: '主世界', key: '1' },
+      { id: 1, name: '地狱', key: '2' },
+      { id: 2, name: '末地群岛', key: '3' },
+      { id: 3, name: '天堂', key: '4' },
+      { id: 4, name: '暮色森林', key: '5' },
+    ];
+    let html = '<div class="dim-menu-title">选择维度</div>';
+    for (const d of dims) {
+      html += `<div class="dim-menu-item" data-dim="${d.id}"><span class="dim-key">${d.key}</span> ${d.name}</div>`;
+    }
+    this.dimMenuEl.innerHTML = html;
+    this.dimMenuEl.style.display = 'block';
+
+    const handler = (e) => {
+      if (e.key >= '1' && e.key <= '5') {
+        this._switchDimension(parseInt(e.key) - 1);
+        this.dimMenuEl.style.display = 'none';
+        window.removeEventListener('keydown', handler);
+      } else if (e.key === 'Escape') {
+        this.dimMenuEl.style.display = 'none';
+        window.removeEventListener('keydown', handler);
+      }
+    };
+    window.addEventListener('keydown', handler);
+  }
+
+  _showDimMessage() {
+    const name = C.DIM_NAMES[this.currentDim];
+    this.dimToastEl.textContent = `进入: ${name}`;
+    this.dimToastEl.style.opacity = '1';
+    setTimeout(() => { this.dimToastEl.style.opacity = '0'; }, 2500);
+  }
+
+  _toggleInventory() {
+    if (this.invEl.style.display === 'block') {
+      this.invEl.style.display = 'none';
+      if (this.pointerLocked) this.canvas.requestPointerLock();
+    } else {
+      document.exitPointerLock();
+      this._renderInventory();
+      this.invEl.style.display = 'block';
+    }
+  }
+
+  _initUI() {
+    // 创建 UI 元素
+    this.uiRoot = document.getElementById('ui');
+
+    // 准星
+    this.crosshair = document.createElement('div');
+    this.crosshair.className = 'crosshair';
+    this.uiRoot.appendChild(this.crosshair);
+
+    // 快捷栏
+    this.hotbarEl = document.createElement('div');
+    this.hotbarEl.className = 'hotbar';
+    this.uiRoot.appendChild(this.hotbarEl);
+    this._updateHotbar();
+
+    // 状态栏 (生命/饥饿)
+    this.statsEl = document.createElement('div');
+    this.statsEl.className = 'stats';
+    this.uiRoot.appendChild(this.statsEl);
+
+    // 信息栏
+    this.infoEl = document.createElement('div');
+    this.infoEl.className = 'info-panel';
+    this.uiRoot.appendChild(this.infoEl);
+
+    // 维度提示
+    this.dimToastEl = document.createElement('div');
+    this.dimToastEl.className = 'dim-toast';
+    this.uiRoot.appendChild(this.dimToastEl);
+
+    // 维度菜单
+    this.dimMenuEl = document.createElement('div');
+    this.dimMenuEl.className = 'dim-menu';
+    this.dimMenuEl.style.display = 'none';
+    this.uiRoot.appendChild(this.dimMenuEl);
+
+    // 背包
+    this.invEl = document.createElement('div');
+    this.invEl.className = 'inventory';
+    this.invEl.style.display = 'none';
+    this.uiRoot.appendChild(this.invEl);
+
+    // 加载提示
+    this.loadingEl = document.createElement('div');
+    this.loadingEl.className = 'loading';
+    this.loadingEl.textContent = '生成世界中...';
+    this.uiRoot.appendChild(this.loadingEl);
+
+    // 帮助面板
+    this.helpEl = document.createElement('div');
+    this.helpEl.className = 'help-panel';
+    this.helpEl.innerHTML = `
+      <div class="help-title">OurCraft 操作说明</div>
+      <div class="help-row"><kbd>WASD</kbd> 移动</div>
+      <div class="help-row"><kbd>空格</kbd> 跳跃 / 向上飞</div>
+      <div class="help-row"><kbd>Shift</kbd> 蹲下 / 向下飞</div>
+      <div class="help-row"><kbd>Ctrl</kbd> 加速冲刺</div>
+      <div class="help-row"><kbd>F</kbd> 切换飞行模式</div>
+      <div class="help-row"><kbd>鼠标左键</kbd> 破坏方块</div>
+      <div class="help-row"><kbd>鼠标右键</kbd> 放置方块</div>
+      <div class="help-row"><kbd>滚轮</kbd> / <kbd>1-9</kbd> 切换物品</div>
+      <div class="help-row"><kbd>E</kbd> 打开背包</div>
+      <div class="help-row"><kbd>H</kbd> 维度传送菜单</div>
+      <div class="help-row"><kbd>G</kbd> 切换下一个维度</div>
+      <div class="help-row"><kbd>R</kbd> 随机传送</div>
+      <div class="help-row"><kbd>点击屏幕</kbd> 锁定鼠标视角</div>
+    `;
+    this.uiRoot.appendChild(this.helpEl);
+
+    setTimeout(() => { this.helpEl.style.opacity = '0'; }, 8000);
+
+    // 设置方块图标的纹理图集 URL
+    const atlasCanvas = getAtlasCanvas();
+    const atlasURL = atlasCanvas.toDataURL();
+    document.documentElement.style.setProperty('--atlas-url', `url(${atlasURL})`);
+  }
+
+  _updateHotbar() {
+    let html = '';
+    for (let i = 0; i < 9; i++) {
+      const slot = this.player.inventory[i];
+      const selected = i === this.player.selectedSlot ? ' selected' : '';
+      const blockName = slot ? BLOCKS[slot.id]?.name || '' : '';
+      const icon = slot ? this._getBlockIcon(slot.id) : '';
+      html += `<div class="hotbar-slot${selected}" data-slot="${i}">
+        ${icon}
+        ${slot ? `<span class="slot-count">${slot.count}</span>` : ''}
+        <span class="slot-key">${i + 1}</span>
+      </div>`;
+    }
+    this.hotbarEl.innerHTML = html;
+
+    // 点击切换
+    this.hotbarEl.querySelectorAll('.hotbar-slot').forEach(el => {
+      el.addEventListener('click', () => {
+        this.player.selectSlot(parseInt(el.dataset.slot));
+        this._updateHotbar();
+      });
+    });
+  }
+
+  _getBlockIcon(blockId) {
+    // 用颜色块作为图标
+    const b = BLOCKS[blockId];
+    if (!b) return '';
+    const texIdx = b.side;
+    const col = texIdx % 16;
+    const row = Math.floor(texIdx / 16);
+    const x = -col * 32;
+    const y = -row * 32;
+    return `<div class="block-icon" style="background-position: ${x}px ${y}px"></div>`;
+  }
+
+  _renderInventory() {
+    let html = '<div class="inv-title">背包</div><div class="inv-grid">';
+    for (let i = 0; i < 36; i++) {
+      const slot = this.player.inventory[i];
+      const blockName = slot ? BLOCKS[slot.id]?.name || '' : '';
+      const icon = slot ? this._getBlockIcon(slot.id) : '';
+      html += `<div class="inv-slot" data-slot="${i}" title="${blockName}">
+        ${icon}
+        ${slot ? `<span class="slot-count">${slot.count}</span>` : ''}
+      </div>`;
+    }
+    html += '</div>';
+    this.invEl.innerHTML = html;
+  }
+
+  _updateStats() {
+    const hearts = Math.ceil(this.player.health / 2);
+    const hunger = Math.ceil(this.player.hunger / 2);
+    let html = '<div class="hearts">';
+    for (let i = 0; i < 10; i++) {
+      html += `<span class="heart${i < hearts ? ' full' : ''}">♥</span>`;
+    }
+    html += '</div><div class="hunger-icons">';
+    for (let i = 0; i < 10; i++) {
+      html += `<span class="hunger-icon${i < hunger ? ' full' : ''}">🍗</span>`;
+    }
+    html += '</div>';
+    if (this.player.air < this.player.maxAir) {
+      const bubbles = Math.ceil(this.player.air / 30);
+      html += '<div class="air-icons">';
+      for (let i = 0; i < 10; i++) {
+        html += `<span class="air-icon${i < bubbles ? ' full' : ''}">○</span>`;
+      }
+      html += '</div>';
+    }
+    this.statsEl.innerHTML = html;
+  }
+
+  _updateInfo() {
+    const x = this.player.position.x.toFixed(1);
+    const y = this.player.position.y.toFixed(1);
+    const z = this.player.position.z.toFixed(1);
+    const biomeId = this.world.getBiomeAt(Math.floor(this.player.position.x), Math.floor(this.player.position.z));
+    const biomeName = C.BIOME_NAMES[biomeId] || '未知';
+    const dimName = C.DIM_NAMES[this.currentDim];
+    const time = Math.floor(this.world.time % 1000) / 1000;
+    const timeStr = time < 0.25 || time > 0.75 ? '夜晚' : '白天';
+    const fps = this._fps || 0;
+    const entityCount = this.world.entityList.length;
+
+    this.infoEl.innerHTML = `
+      <div class="info-row"><span class="info-label">维度</span> ${dimName}</div>
+      <div class="info-row"><span class="info-label">坐标</span> ${x}, ${y}, ${z}</div>
+      <div class="info-row"><span class="info-label">群系</span> ${biomeName}</div>
+      <div class="info-row"><span class="info-label">时间</span> ${timeStr}</div>
+      <div class="info-row"><span class="info-label">实体</span> ${entityCount}</div>
+      <div class="info-row"><span class="info-label">FPS</span> ${fps}</div>
+      <div class="info-row"><span class="info-label">区块</span> ${this.world.chunks.size}</div>
+    `;
+  }
+
+  _updateBlockHighlight() {
+    const hit = this.player.raycastBlock();
+    if (hit) {
+      this.player.blockHighlight.visible = true;
+      this.player.blockHighlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+    } else {
+      this.player.blockHighlight.visible = false;
+    }
+  }
+
+  async start() {
+    this.running = true;
+    this.lastTime = performance.now();
+    this._fpsAccum = 0;
+    this._fpsCount = 0;
+    this._fps = 60;
+    this._autoSaveTimer = 0;
+    await Storage.init();
+    this._storageReady = true;
+    this._restorePlayer();
+    this._loop();
+  }
+
+  async _restorePlayer() {
+    if (!this._storageReady) return;
+    const state = await Storage.loadPlayer(this.seed);
+    if (!state) return;
+    this.player.position.set(state.px ?? 8.5, state.py ?? 50, state.pz ?? 8.5);
+    this.player.rotation.yaw = state.yaw ?? 0;
+    this.player.rotation.pitch = state.pitch ?? 0;
+    this.player.health = state.hp ?? 20;
+    this.player.hunger = state.hunger ?? 20;
+    this.player.air = state.air ?? 300;
+    this.player.flying = state.fly ?? false;
+    this.player.selectedSlot = state.slot ?? 0;
+    if (state.inv) {
+      for (let i = 0; i < 36; i++) {
+        this.player.inventory[i] = state.inv[i] ? { id: state.inv[i].id, count: state.inv[i].count } : null;
+      }
+    }
+    this._updateHotbar();
+  }
+
+  async _savePlayerState() {
+    if (!this._storageReady) return;
+    const inv = this.player.inventory.map(s => s ? { id: s.id, count: s.count } : null);
+    await Storage.savePlayer(this.seed, {
+      px: +this.player.position.x.toFixed(2),
+      py: +this.player.position.y.toFixed(2),
+      pz: +this.player.position.z.toFixed(2),
+      yaw: +this.player.rotation.yaw.toFixed(4),
+      pitch: +this.player.rotation.pitch.toFixed(4),
+      hp: this.player.health,
+      hunger: this.player.hunger,
+      air: this.player.air,
+      fly: this.player.flying,
+      slot: this.player.selectedSlot,
+      dim: this.currentDim,
+      inv,
+    });
+  }
+
+  _loop() {
+    if (!this.running) return;
+    requestAnimationFrame(() => this._loop());
+
+    const now = performance.now();
+    let dt = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    if (dt > 0.1) dt = 0.1;
+
+    // FPS 计算
+    this._fpsAccum += dt;
+    this._fpsCount++;
+    if (this._fpsAccum >= 0.5) {
+      this._fps = Math.round(this._fpsCount / this._fpsAccum);
+      this._fpsAccum = 0;
+      this._fpsCount = 0;
+    }
+
+    // 更新世界时间
+    this.world.time += dt;
+
+    // 更新玩家
+    this.player.update(dt, this.input);
+
+    // 更新世界 (区块加载/卸载)
+    this.world.update(this.player.position.x, this.player.position.z);
+
+    // 更新实体
+    this.world.updateEntities(dt, this.player);
+
+    // 更新光照
+    this._updateLights();
+
+    // 方块高亮
+    this._updateBlockHighlight();
+
+    // UI 更新 (每 0.2 秒)
+    this._uiUpdateTimer += dt;
+    if (this._uiUpdateTimer >= 0.2) {
+      this._uiUpdateTimer = 0;
+      this._updateStats();
+      this._updateInfo();
+      this._updateHotbar();
+    }
+
+    // 自动保存 (每 30 秒)
+    this._autoSaveTimer += dt;
+    if (this._autoSaveTimer >= 30) {
+      this._autoSaveTimer = 0;
+      this._savePlayerState();
+      Storage.flush();
+    }
+
+    // 隐藏加载提示
+    if (this.world.chunks.size > 4 && this.loadingEl.style.display !== 'none') {
+      this.loadingEl.style.display = 'none';
+    }
+
+    // 渲染
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  stop() {
+    this.running = false;
+  }
+}

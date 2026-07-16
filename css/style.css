@@ -1,0 +1,441 @@
+/* ============================================================
+   OurCraft - 全局样式
+   ============================================================ */
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body {
+  overflow: hidden;
+  background: #000;
+  font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  color: #fff;
+}
+
+#game-canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  cursor: pointer;
+}
+
+#ui {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 10;
+}
+
+/* ---- 准星 ---- */
+.crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+}
+.crosshair::before,
+.crosshair::after {
+  content: '';
+  position: absolute;
+  background: rgba(255, 255, 255, 0.8);
+  mix-blend-mode: difference;
+}
+.crosshair::before {
+  top: 50%;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  transform: translateY(-50%);
+}
+.crosshair::after {
+  left: 50%;
+  top: 0;
+  width: 2px;
+  height: 100%;
+  transform: translateX(-50%);
+}
+
+/* ---- 快捷栏 ---- */
+.hotbar {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: 4px;
+  pointer-events: auto;
+}
+
+.hotbar-slot {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  background: rgba(80, 80, 80, 0.4);
+  border: 2px solid rgba(120, 120, 120, 0.5);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: border-color 0.1s;
+}
+
+.hotbar-slot.selected {
+  border-color: #fff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.4);
+}
+
+.hotbar-slot:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.slot-count {
+  position: absolute;
+  bottom: 2px;
+  right: 4px;
+  font-size: 13px;
+  font-weight: bold;
+  color: #fff;
+  text-shadow: 1px 1px 2px #000;
+}
+
+.slot-key {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.block-icon {
+  width: 32px;
+  height: 32px;
+  margin: 8px auto;
+  background-image: var(--atlas-url);
+  background-size: 512px auto;
+  image-rendering: pixelated;
+}
+
+/* ---- 状态栏 ---- */
+.stats {
+  position: absolute;
+  bottom: 80px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.hearts, .hunger-icons, .air-icons {
+  display: flex;
+  gap: 1px;
+}
+
+.heart {
+  font-size: 16px;
+  color: rgba(60, 60, 60, 0.6);
+  text-shadow: 1px 1px 1px #000;
+}
+.heart.full {
+  color: #e22;
+}
+
+.hunger-icon {
+  font-size: 14px;
+  filter: grayscale(1) opacity(0.4);
+}
+.hunger-icon.full {
+  filter: none;
+}
+
+.air-icon {
+  font-size: 14px;
+  color: rgba(60, 60, 60, 0.4);
+}
+.air-icon.full {
+  color: #4af;
+}
+
+/* ---- 信息面板 ---- */
+.info-panel {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  padding: 8px 12px;
+  font-size: 13px;
+  min-width: 160px;
+}
+
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  line-height: 1.6;
+}
+
+.info-label {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* ---- 维度提示 ---- */
+.dim-toast {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(0, 0, 0, 0.7);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  padding: 16px 32px;
+  font-size: 24px;
+  font-weight: bold;
+  opacity: 0;
+  transition: opacity 0.5s;
+  pointer-events: none;
+}
+
+/* ---- 维度菜单 ---- */
+.dim-menu {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(0, 0, 0, 0.8);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  padding: 24px;
+  pointer-events: auto;
+  min-width: 240px;
+}
+
+.dim-menu-title {
+  font-size: 20px;
+  font-weight: bold;
+  text-align: center;
+  margin-bottom: 16px;
+  color: #ffd700;
+}
+
+.dim-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  margin: 4px 0;
+  background: rgba(60, 60, 60, 0.4);
+  border-radius: 4px;
+  font-size: 16px;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.dim-menu-item:hover {
+  background: rgba(100, 100, 100, 0.6);
+}
+
+.dim-key {
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  line-height: 28px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 4px;
+  font-weight: bold;
+}
+
+/* ---- 背包 ---- */
+.inventory {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(20, 20, 20, 0.9);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  padding: 20px;
+  pointer-events: auto;
+}
+
+.inv-title {
+  font-size: 18px;
+  font-weight: bold;
+  text-align: center;
+  margin-bottom: 16px;
+  color: #ffd700;
+}
+
+.inv-grid {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  gap: 4px;
+}
+
+.inv-slot {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  background: rgba(80, 80, 80, 0.4);
+  border: 2px solid rgba(120, 120, 120, 0.5);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: border-color 0.1s;
+}
+
+.inv-slot:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+/* ---- 加载提示 ---- */
+.loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 28px;
+  font-weight: bold;
+  color: #fff;
+  text-shadow: 2px 2px 4px #000;
+  z-index: 20;
+}
+
+/* ---- 帮助面板 ---- */
+.help-panel {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  padding: 12px;
+  font-size: 12px;
+  max-width: 220px;
+  transition: opacity 1s;
+}
+
+.help-title {
+  font-size: 14px;
+  font-weight: bold;
+  margin-bottom: 8px;
+  color: #ffd700;
+}
+
+.help-row {
+  line-height: 1.8;
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 3px;
+  font-size: 11px;
+  font-family: monospace;
+  margin-right: 4px;
+}
+
+/* ---- 开始界面 ---- */
+#start-screen {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  transition: opacity 0.5s;
+}
+
+.start-content {
+  text-align: center;
+  padding: 40px;
+}
+
+.game-title {
+  font-size: 72px;
+  font-weight: 900;
+  color: #4ade80;
+  text-shadow: 4px 4px 0 #1a1a2e, 8px 8px 20px rgba(74, 222, 128, 0.4);
+  letter-spacing: 4px;
+  margin-bottom: 8px;
+}
+
+.game-subtitle {
+  font-size: 18px;
+  color: rgba(255, 255, 255, 0.6);
+  margin-bottom: 32px;
+}
+
+.start-features {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 32px;
+  text-align: left;
+  display: inline-block;
+}
+
+.feature-item {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.8);
+  padding: 4px 0;
+}
+
+.feature-item::before {
+  content: '◆ ';
+  color: #4ade80;
+}
+
+#start-btn {
+  display: block;
+  margin: 0 auto;
+  padding: 14px 48px;
+  font-size: 22px;
+  font-weight: bold;
+  color: #1a1a2e;
+  background: #4ade80;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+  box-shadow: 0 4px 15px rgba(74, 222, 128, 0.4);
+}
+
+#start-btn:hover {
+  background: #22c55e;
+  transform: scale(1.05);
+  box-shadow: 0 6px 20px rgba(74, 222, 128, 0.6);
+}
+
+#start-btn:active {
+  transform: scale(0.98);
+}
+
+.start-hint {
+  margin-top: 20px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.4);
+}

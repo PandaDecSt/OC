@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OurCraft 音效生成器</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #fff;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        h1 {
+            text-align: center;
+            color: #4ecca3;
+            margin-bottom: 10px;
+            font-size: 2.5em;
+        }
+        .subtitle {
+            text-align: center;
+            color: #888;
+            margin-bottom: 30px;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 20px;
+        }
+        .category {
+            background: rgba(255,255,255,0.05);
+            border-radius: 12px;
+            padding: 20px;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        .category h2 {
+            color: #4ecca3;
+            margin-bottom: 15px;
+            font-size: 1.3em;
+            border-bottom: 2px solid #4ecca3;
+            padding-bottom: 8px;
+        }
+        .sound-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px;
+            margin: 8px 0;
+            background: rgba(0,0,0,0.3);
+            border-radius: 8px;
+            transition: all 0.3s;
+        }
+        .sound-item:hover {
+            background: rgba(78, 204, 163, 0.2);
+        }
+        .sound-name {
+            flex: 1;
+            margin-left: 10px;
+        }
+        .controls {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+        button {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.3s;
+        }
+        .play-btn {
+            background: #4ecca3;
+            color: #1a1a2e;
+        }
+        .play-btn:hover {
+            background: #3da88a;
+            transform: scale(1.05);
+        }
+        .download-btn {
+            background: #3498db;
+            color: white;
+        }
+        .download-btn:hover {
+            background: #2980b9;
+        }
+        .volume-control {
+            width: 60px;
+            cursor: pointer;
+        }
+        .master-controls {
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: rgba(78, 204, 163, 0.1);
+            border-radius: 12px;
+        }
+        .master-controls button {
+            margin: 0 10px;
+            padding: 12px 24px;
+            font-size: 16px;
+        }
+        .stop-btn {
+            background: #e74c3c;
+            color: white;
+        }
+        .stop-btn:hover {
+            background: #c0392b;
+        }
+        .status {
+            margin-top: 15px;
+            padding: 10px;
+            background: rgba(0,0,0,0.3);
+            border-radius: 6px;
+            font-family: monospace;
+            min-height: 40px;
+        }
+        .waveform {
+            width: 100%;
+            height: 60px;
+            background: rgba(0,0,0,0.3);
+            border-radius: 8px;
+            margin-top: 15px;
+        }
+        .export-section {
+            margin-top: 30px;
+            padding: 20px;
+            background: rgba(255,255,255,0.05);
+            border-radius: 12px;
+        }
+        .export-section h2 {
+            color: #4ecca3;
+            margin-bottom: 15px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎮 OurCraft 音效生成器</h1>
+        <p class="subtitle">点击播放按钮试听，点击下载按钮保存音效文件</p>
+        
+        <div class="master-controls">
+            <button class="play-btn" onclick="playAllSamples()">▶ 批量试听</button>
+            <button class="stop-btn" onclick="stopAllSounds()">⏹ 停止所有</button>
+            <button class="download-btn" onclick="downloadAllSounds()">📦 下载所有音效</button>
+            <canvas id="waveform" class="waveform"></canvas>
+            <div class="status" id="status">就绪 - 选择音效开始</div>
+        </div>
+
+        <div class="grid" id="soundGrid"></div>
+    </div>
+
+    <script>
+        let audioCtx = null;
+        let currentOscillators = [];
+        const allSounds = [];
+
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function updateStatus(msg) {
+            document.getElementById('status').textContent = msg;
+        }
+
+        function drawWaveform(data) {
+            const canvas = document.getElementById('waveform');
+            const ctx = canvas.getContext('2d');
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetHeight;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.strokeStyle = '#4ecca3';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            const sliceWidth = canvas.width / data.length;
+            let x = 0;
+            for (let i = 0; i < data.length; i++) {
+                const v = data[i] / 128.0;
+                const y = (v * canvas.height) / 2;
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+                x += sliceWidth;
+            }
+            ctx.stroke();
+        }
+
+        class SoundGenerator {
+            constructor(name, category, generator) {
+                this.name = name;
+                this.category = category;
+                this.generator = generator;
+                this.audioBuffer = null;
+                allSounds.push(this);
+            }
+
+            async generate(duration = 1) {
+                initAudio();
+                const sampleRate = audioCtx.sampleRate;
+                const length = sampleRate * duration;
+                const buffer = audioCtx.createBuffer(1, length, sampleRate);
+                const data = buffer.getChannelData(0);
+                this.generator(data, sampleRate, duration);
+                this.audioBuffer = buffer;
+                return buffer;
+            }
+
+            async play(volume = 0.5) {
+                initAudio();
+                if (!this.audioBuffer) await this.generate();
+                const source = audioCtx.createBufferSource();
+                const gainNode = audioCtx.createGain();
+                source.buffer = this.audioBuffer;
+                gainNode.gain.value = volume;
+                source.connect(gainNode);
+                gainNode.connect(audioCtx.destination);
+                source.start();
+                currentOscillators.push(source);
+                updateStatus(`播放: ${this.name}`);
+                
+                const analyser = audioCtx.createAnalyser();
+                source.connect(analyser);
+                const dataArray = new Uint8Array(analyser.frequencyBinCount);
+                function draw() {
+                    analyser.getByteTimeDomainData(dataArray);
+                    drawWaveform(dataArray);
+                    if (source.context.state === 'running') {
+                        requestAnimationFrame(draw);
+                    }
+                }
+                draw();
+                
+                return source;
+            }
+
+            download() {
+                if (!this.audioBuffer) return;
+                const wav = this.bufferToWav(this.audioBuffer);
+                const blob = new Blob([wav], { type: 'audio/wav' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `ourcraft_${this.name.replace(/\s+/g, '_')}.wav`;
+                a.click();
+                URL.revokeObjectURL(url);
+            }
+
+            bufferToWav(buffer) {
+                const numChannels = buffer.numberOfChannels;
+                const sampleRate = buffer.sampleRate;
+                const format = 1;
+                const bitDepth = 16;
+                const bytesPerSample = bitDepth / 8;
+                const blockAlign = numChannels * bytesPerSample;
+                const data = buffer.getChannelData(0);
+                const dataLength = data.length * bytesPerSample;
+                const headerLength = 44;
+                const totalLength = headerLength + dataLength;
+                const arrayBuffer = new ArrayBuffer(totalLength);
+                const view = new DataView(arrayBuffer);
+                
+                const writeString = (offset, string) => {
+                    for (let i = 0; i < string.length; i++) {
+                        view.setUint8(offset + i, string.charCodeAt(i));
+                    }
+                };
+                
+                writeString(0, 'RIFF');
+                view.setUint32(4, totalLength - 8, true);
+                writeString(8, 'WAVE');
+                writeString(12, 'fmt ');
+                view.setUint32(16, 16, true);
+                view.setUint16(20, format, true);
+                view.setUint16(22, numChannels, true);
+                view.setUint32(24, sampleRate, true);
+                view.setUint32(28, sampleRate * blockAlign, true);
+                view.setUint16(32, blockAlign, true);
+                view.setUint16(34, bitDepth, true);
+                writeString(36, 'data');
+                view.setUint32(40, dataLength, true);
+                
+                let offset = 44;
+                for (let i = 0; i < data.length; i++) {
+                    const sample = Math.max(-1, Math.min(1, data[i]));
+                    view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+                    offset += 2;
+                }
+                return arrayBuffer;
+            }
+        }
+
+        // ============ 音效定义 ============
+
+        // --- 脚步声 ---
+        function genFootstep(data, sr, dur, mat) {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                let freq, amp;
+                switch(mat) {
+                    case 'grass': freq = 200 + Math.random()*100; amp = 0.3; break;
+                    case 'dirt': freq = 150 + Math.random()*80; amp = 0.35; break;
+                    case 'stone': freq = 400 + Math.random()*200; amp = 0.25; break;
+                    case 'wood': freq = 300 + Math.random()*150; amp = 0.3; break;
+                    case 'sand': freq = 500 + Math.random()*300; amp = 0.2; break;
+                    case 'snow': freq = 600 + Math.random()*200; amp = 0.15; break;
+                    default: freq = 250; amp = 0.3;
+                }
+                const env = Math.exp(-t * 20) * (1 - Math.exp(-t * 500));
+                data[i] = (Math.random() * 2 - 1) * env * amp;
+            }
+        }
+
+        ['草地','泥土','石头','木头','沙子','雪地'].forEach((name, i) => {
+            const mats = ['grass','dirt','stone','wood','sand','snow'];
+            new SoundGenerator(`脚步-${name}`, '玩家移动', (d,sr,du) => genFootstep(d,sr,du,mats[i]));
+        });
+
+        // --- 跳跃/着陆 ---
+        new SoundGenerator('跳跃', '玩家移动', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const freq = 300 + t * 400;
+                const env = Math.exp(-t * 15);
+                data[i] = Math.sin(2 * Math.PI * freq * t) * env * 0.3;
+            }
+        });
+
+        new SoundGenerator('着陆', '玩家移动', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 30);
+                data[i] = (Math.random() * 2 - 1) * env * 0.4 + Math.sin(2*Math.PI*100*t) * env * 0.2;
+            }
+        });
+
+        // --- 方块破坏 ---
+        function genBlockBreak(data, sr, dur, type) {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                let env = Math.exp(-t * 8);
+                if (t < 0.01) env *= t / 0.01;
+                let val = 0;
+                switch(type) {
+                    case 'stone': val = (Math.random()*2-1)*env*0.4 + Math.sin(2*Math.PI*300*t)*env*0.15; break;
+                    case 'dirt': val = (Math.random()*2-1)*env*0.35 + Math.sin(2*Math.PI*120*t)*env*0.1; break;
+                    case 'wood': val = (Math.random()*2-1)*env*0.3 + Math.sin(2*Math.PI*250*t)*env*0.15 + Math.sin(2*Math.PI*500*t)*env*0.05; break;
+                    case 'glass': val = Math.sin(2*Math.PI*2000*t)*env*0.2 + Math.sin(2*Math.PI*3000*t)*env*0.1; break;
+                    case 'metal': val = Math.sin(2*Math.PI*800*t)*env*0.3 + Math.sin(2*Math.PI*1200*t)*env*0.15; break;
+                    default: val = (Math.random()*2-1)*env*0.3;
+                }
+                data[i] = val;
+            }
+        }
+
+        ['石头','泥土','木头','玻璃','金属'].forEach((name, i) => {
+            const types = ['stone','dirt','wood','glass','metal'];
+            new SoundGenerator(`破坏-${name}`, '方块交互', (d,sr,du) => genBlockBreak(d,sr,du,types[i]));
+        });
+
+        // --- 方块放置 ---
+        new SoundGenerator('放置-通用', '方块交互', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 25) * (1 - Math.exp(-t * 800));
+                data[i] = (Math.random() * 2 - 1) * env * 0.25 + Math.sin(2*Math.PI*200*t) * env * 0.1;
+            }
+        });
+
+        // --- 玩家攻击 ---
+        new SoundGenerator('挥击', '战斗', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const freq = 200 - t * 300;
+                const env = Math.exp(-t * 12) * (1 - Math.exp(-t * 600));
+                data[i] = (Math.random() * 2 - 1) * env * 0.3 + Math.sin(2*Math.PI*freq*t) * env * 0.15;
+            }
+        });
+
+        new SoundGenerator('受伤', '战斗', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 8);
+                data[i] = Math.sin(2*Math.PI*(200 + Math.sin(t*50)*100)*t) * env * 0.35;
+            }
+        });
+
+        // --- 怪物音效 ---
+        new SoundGenerator('僵尸呻吟', '怪物', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const freq = 80 + Math.sin(t * 3) * 20;
+                const env = (Math.exp(-t * 3) - Math.exp(-t * 6)) * (t > 0.1 ? 1 : t/0.1);
+                data[i] = Math.sin(2*Math.PI*freq*t) * env * 0.4 + (Math.random()*2-1)*env*0.1;
+            }
+        });
+
+        new SoundGenerator('骷髅嘎吱', '怪物', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 10);
+                const freq = 1000 + Math.random() * 2000;
+                data[i] = Math.sin(2*Math.PI*freq*t) * env * 0.15 * Math.random();
+            }
+        });
+
+        new SoundGenerator('蜘蛛嘶嘶', '怪物', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 5);
+                data[i] = (Math.random() * 2 - 1) * env * 0.25;
+            }
+        });
+
+        new SoundGenerator('末影人低语', '怪物', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.sin(Math.PI * t / 2) * Math.exp(-t * 2);
+                const freq = 150 + Math.sin(t * 2) * 50;
+                data[i] = Math.sin(2*Math.PI*freq*t) * env * 0.3 + (Math.random()*2-1)*env*0.05;
+            }
+        });
+
+        new SoundGenerator('火球声', '怪物', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 4);
+                data[i] = Math.sin(2*Math.PI*(100 + t*200)*t) * env * 0.4 + (Math.random()*2-1)*env*0.2;
+            }
+        });
+
+        // --- 动物叫声 ---
+        new SoundGenerator('猪哼哼', '动物', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const burst = (t % 0.5 < 0.15) ? 1 : 0;
+                const env = burst * Math.exp(-(t % 0.5) * 15);
+                data[i] = Math.sin(2*Math.PI*120*t) * env * 0.3;
+            }
+        });
+
+        new SoundGenerator('牛哞', '动物', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.sin(Math.PI * t / 1.5) * Math.exp(-t * 1.5);
+                data[i] = Math.sin(2*Math.PI*80*t) * env * 0.35 + Math.sin(2*Math.PI*160*t) * env * 0.1;
+            }
+        });
+
+        new SoundGenerator('羊咩', '动物', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.sin(Math.PI * t / 0.8) * Math.exp(-t * 3);
+                data[i] = Math.sin(2*Math.PI*(250 + Math.sin(t*20)*50)*t) * env * 0.3;
+            }
+        });
+
+        new SoundGenerator('鸡鸣', '动物', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = (t < 0.3 ? t/0.3 : Math.exp(-(t-0.3)*8)) * (t < 0.8 ? 1 : 0);
+                data[i] = Math.sin(2*Math.PI*800*t) * env * 0.25;
+            }
+        });
+
+        new SoundGenerator('狼嚎', '动物', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const freq = 400 + Math.sin(t * 2) * 100;
+                const env = Math.sin(Math.PI * t / 2) * Math.exp(-t * 0.8);
+                data[i] = Math.sin(2*Math.PI*freq*t) * env * 0.3;
+            }
+        });
+
+        // --- UI音效 ---
+        new SoundGenerator('点击确认', 'UI', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 30);
+                data[i] = Math.sin(2*Math.PI*800*t) * env * 0.2 + Math.sin(2*Math.PI*1200*t) * env * 0.1;
+            }
+        });
+
+        new SoundGenerator('物品拾取', 'UI', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const freq = 600 + t * 2000;
+                const env = Math.exp(-t * 15);
+                data[i] = Math.sin(2*Math.PI*freq*t) * env * 0.2;
+            }
+        });
+
+        new SoundGenerator('菜单打开', 'UI', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 10) * (1 - Math.exp(-t * 500));
+                data[i] = Math.sin(2*Math.PI*400*t) * env * 0.15 + Math.sin(2*Math.PI*600*t) * env * 0.1;
+            }
+        });
+
+        // --- 特殊音效 ---
+        new SoundGenerator('传送门激活', '特殊', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.sin(Math.PI * t / 3);
+                const freq = 200 + Math.sin(t * 5) * 100 + t * 100;
+                data[i] = Math.sin(2*Math.PI*freq*t) * env * 0.3 + (Math.random()*2-1)*env*0.05;
+            }
+        });
+
+        new SoundGenerator('附魔成功', '特殊', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 3);
+                data[i] = Math.sin(2*Math.PI*523*t) * Math.exp(-t*5) * 0.2 +
+                           Math.sin(2*Math.PI*659*t) * Math.exp(-(t-0.1)*5) * 0.2 * (t>0.1?1:0) +
+                           Math.sin(2*Math.PI*784*t) * Math.exp(-(t-0.2)*5) * 0.25 * (t>0.2?1:0);
+            }
+        });
+
+        new SoundGenerator('宝箱开启', '结构', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 8);
+                data[i] = (Math.random()*2-1)*env*0.15 + Math.sin(2*Math.PI*150*t)*env*0.1 + Math.sin(2*Math.PI*300*t)*Math.exp(-(t-0.05)*10)*0.1*(t>0.05?1:0);
+            }
+        });
+
+        new SoundGenerator('篝火燃烧', '结构', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const crackle = Math.random() < 0.01 ? 0.5 : 0;
+                data[i] = (Math.random() * 2 - 1) * 0.1 + crackle * Math.exp(-((i%1000)/sr)*30);
+            }
+        });
+
+        new SoundGenerator('熔炉燃烧', '结构', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                data[i] = (Math.random() * 2 - 1) * 0.08 + Math.sin(2*Math.PI*60*t)*0.05;
+            }
+        });
+
+        new SoundGenerator('打铁声', '结构', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 20);
+                data[i] = Math.sin(2*Math.PI*1000*t)*env*0.4 + Math.sin(2*Math.PI*500*t)*env*0.2 + (Math.random()*2-1)*env*0.1;
+            }
+        });
+
+        new SoundGenerator('维度传送', '特殊', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = (1 - Math.exp(-t * 5)) * Math.exp(-Math.max(0, t - 1) * 3);
+                const freq = 100 + Math.pow(t, 2) * 200;
+                data[i] = Math.sin(2*Math.PI*freq*t) * env * 0.35;
+            }
+        });
+
+        // --- 环境音 ---
+        new SoundGenerator('风声', '环境', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const freq = 100 + Math.sin(t * 0.5) * 50;
+                data[i] = (Math.random() * 2 - 1) * 0.05 + Math.sin(2*Math.PI*freq*t) * 0.03;
+            }
+        });
+
+        new SoundGenerator('水泡声', '环境', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const bubble = Math.sin(2*Math.PI*(300 + Math.sin(t*10)*200)*t) * Math.exp(-t * 10);
+                const env = Math.random() < 0.02 ? 1 : 0;
+                data[i] = bubble * env * 0.3;
+            }
+        });
+
+        // --- 弹射物 ---
+        new SoundGenerator('箭矢飞行', '战斗', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 5);
+                data[i] = (Math.random() * 2 - 1) * env * 0.15 + Math.sin(2*Math.PI*1500*t) * env * 0.05;
+            }
+        });
+
+        new SoundGenerator('弓弦声', '战斗', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 20);
+                data[i] = Math.sin(2*Math.PI*2000*t) * env * 0.15 + Math.sin(2*Math.PI*1000*t) * env * 0.1;
+            }
+        });
+
+        // --- UI更多 ---
+        new SoundGenerator('物品丢弃', 'UI', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const freq = 800 - t * 500;
+                const env = Math.exp(-t * 12);
+                data[i] = Math.sin(2*Math.PI*freq*t) * env * 0.2;
+            }
+        });
+
+        new SoundGenerator('快捷栏切换', 'UI', (data, sr) => {
+            for (let i = 0; i < data.length; i++) {
+                const t = i / sr;
+                const env = Math.exp(-t * 40);
+                data[i] = Math.sin(2*Math.PI*1000*t) * env * 0.15;
+            }
+        });
+
+        // ============ UI渲染 ============
+        function renderUI() {
+            const grid = document.getElementById('soundGrid');
+            const categories = {};
+            allSounds.forEach(s => {
+                if (!categories[s.category]) categories[s.category] = [];
+                categories[s.category].push(s);
+            });
+
+            let html = '';
+            for (const [cat, sounds] of Object.entries(categories)) {
+                html += `<div class="category"><h2>${cat}</h2>`;
+                sounds.forEach((s, i) => {
+                    html += `
+                        <div class="sound-item">
+                            <span class="sound-name">${s.name}</span>
+                            <div class="controls">
+                                <input type="range" class="volume-control" min="0" max="100" value="50" 
+                                       onchange="this.dataset.vol = this.value/100" data-vol="0.5">
+                                <button class="play-btn" onclick="allSounds.find(x=>x.name==='${s.name}').play(document.querySelector('[data-vol]').dataset.vol || 0.5)">▶</button>
+                                <button class="download-btn" onclick="allSounds.find(x=>x.name==='${s.name}').download()">💾</button>
+                            </div>
+                        </div>`;
+                });
+                html += '</div>';
+            }
+            grid.innerHTML = html;
+        }
+
+        function stopAllSounds() {
+            currentOscillators.forEach(o => { try { o.stop(); } catch(e){} });
+            currentOscillators = [];
+            updateStatus('已停止所有声音');
+        }
+
+        async function playAllSamples() {
+            updateStatus('批量播放中...');
+            for (const s of allSounds.slice(0, 5)) {
+                await s.play(0.3);
+                await new Promise(r => setTimeout(r, 300));
+            }
+            updateStatus('批量播放完成');
+        }
+
+        async function downloadAllSounds() {
+            updateStatus('正在生成所有音效...');
+            for (const s of allSounds) {
+                await s.generate(1);
+            }
+            allSounds.forEach(s => s.download());
+            updateStatus(`已下载 ${allSounds.length} 个音效文件`);
+        }
+
+        // 初始化
+        renderUI();
+        updateStatus(`就绪 - 共 ${allSounds.length} 个音效可生成`);
+    </script>
+</body>
+</html>
