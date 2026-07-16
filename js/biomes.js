@@ -196,10 +196,14 @@ export function generateTerrain(chunk, noise) {
   chunk.generated = true;
 }
 
-// ---- 树木生成 (对标原版结构) ----
-function placeTree(world, x, y, z, type, rng) {
-  const set = (dx, dy, dz, id) => world.setBlock(x + dx, y + dy, z + dz, id, false);
 
+// ---- 树木最大半径 (用于跨区块溢出检测) ----
+const TREE_MAX_RADIUS = 3;
+
+// ---- 收集树的所有方块 (不直接写入世界) ----
+function collectTreeBlocks(x, y, z, type, rng) {
+  const blocks = [];
+  const set = (dx, dy, dz, id) => blocks.push({ x: x + dx, y: y + dy, z: z + dz, id });
 
   if (type === 'oak') {
     const variant = rng.chance(0.1) ? 'balloon' : (rng.chance(0.3) ? 'fancy' : 'normal');
@@ -417,46 +421,99 @@ function placeTree(world, x, y, z, type, rng) {
           set(dx, dy, dz, rng.chance(0.5) ? B.RED_MUSHROOM_BLOCK : B.BROWN_MUSHROOM_BLOCK);
     }
   }
+
+  return blocks;
 }
 
-// ---- 植被/装饰生成 (对标原版: 每区块尝试次数) ----
+// ---- 将收集的树方块写入世界 (处理跨区块溢出) ----
+function commitTreeBlocks(world, blocks) {
+  for (const b of blocks) {
+    const cx = Math.floor(b.x / C.CHUNK_SIZE);
+    const cz = Math.floor(b.z / C.CHUNK_SIZE);
+    const chunk = world.getChunk(cx, cz);
+    if (chunk && chunk.generated) {
+      const lx = b.x - cx * C.CHUNK_SIZE;
+      const lz = b.z - cz * C.CHUNK_SIZE;
+      if (b.y >= 0 && b.y < C.CHUNK_HEIGHT && lx >= 0 && lx < C.CHUNK_SIZE && lz >= 0 && lz < C.CHUNK_SIZE) {
+        const existing = chunk.data[chunk._idx(lx, b.y, lz)];
+        if (existing === B.AIR || C.isCross(existing)) {
+          chunk.data[chunk._idx(lx, b.y, lz)] = b.id;
+          chunk.dirty = true;
+          chunk.modified = true;
+        }
+      }
+    } else {
+      if (!world._pendingTreeBlocks) world._pendingTreeBlocks = [];
+      world._pendingTreeBlocks.push(b);
+    }
+  }
+}
+
+// ---- 延迟补放: 新区块生成时, 写入之前溢出的树方块 ----
+export function flushPendingTreeBlocks(world, chunk) {
+  if (!world._pendingTreeBlocks || world._pendingTreeBlocks.length === 0) return;
+  const cx = chunk.cx;
+  const cz = chunk.cz;
+  const remaining = [];
+  for (const b of world._pendingTreeBlocks) {
+    const bcx = Math.floor(b.x / C.CHUNK_SIZE);
+    const bcz = Math.floor(b.z / C.CHUNK_SIZE);
+    if (bcx === cx && bcz === cz) {
+      const lx = b.x - cx * C.CHUNK_SIZE;
+      const lz = b.z - cz * C.CHUNK_SIZE;
+      if (b.y >= 0 && b.y < C.CHUNK_HEIGHT && lx >= 0 && lx < C.CHUNK_SIZE && lz >= 0 && lz < C.CHUNK_SIZE) {
+        const existing = chunk.data[chunk._idx(lx, b.y, lz)];
+        if (existing === B.AIR || C.isCross(existing)) {
+          chunk.data[chunk._idx(lx, b.y, lz)] = b.id;
+        }
+      }
+    } else {
+      remaining.push(b);
+    }
+  }
+  world._pendingTreeBlocks = remaining;
+}
+
+// ---- 植被/装饰生成 (对标原版: 抖动网格 + 噪声密度 + 跨区块溢出) ----
 export function generateFeatures(world, chunk, noise) {
   const baseX = chunk.cx * C.CHUNK_SIZE;
   const baseZ = chunk.cz * C.CHUNK_SIZE;
   const CS = C.CHUNK_SIZE;
-  const TREE_SPACING = 3;
+  const TREE_SPACING = 4;
+
+  // ---- 第一阶段: 树木 (抖动网格 + 噪声密度) ----
+  const GRID_SIZE = 4;
   const placedTrees = [];
   const chunkRng = new RNG((chunk.cx * 73856093) ^ (chunk.cz * 19349663) ^ (world.seed * 83492791));
 
-  // ---- 第一阶段: 树木 (每区块尝试次数) ----
-  const TREE_MARGIN = 3;
-  const biomeCandidates = {};
-  const biomeAttempts = {};
-  for (let lz = TREE_MARGIN; lz < CS - TREE_MARGIN; lz++) {
-    for (let lx = TREE_MARGIN; lx < CS - TREE_MARGIN; lx++) {
+  for (let gz = 0; gz < CS; gz += GRID_SIZE) {
+    for (let gx = 0; gx < CS; gx += GRID_SIZE) {
+      const cellRng = new RNG(
+        ((baseX + gx) * 73856093) ^ ((baseZ + gz) * 19349663) ^ (world.seed * 83492791)
+      );
+
+      const lx = gx + cellRng.int(0, GRID_SIZE - 1);
+      const lz = gz + cellRng.int(0, GRID_SIZE - 1);
+      if (lx < 1 || lx >= CS - 1 || lz < 1 || lz >= CS - 1) continue;
+
       const wx = baseX + lx;
       const wz = baseZ + lz;
       const biomeId = chunk.getBiome(lx, lz);
       const bd = BIOME_DATA[biomeId];
       if (!bd.treeType || bd.treeAttempts <= 0) continue;
+
       const h = chunk.heightMap[lx + lz * CS];
       if (h <= WATER_LEVEL) continue;
-      if (!biomeCandidates[biomeId]) {
-        biomeCandidates[biomeId] = [];
-        biomeAttempts[biomeId] = bd.treeAttempts;
-      }
-      biomeCandidates[biomeId].push({ wx, wz, h, bd });
-    }
-  }
 
-  for (const [biomeId, candidates] of Object.entries(biomeCandidates)) {
-    let attempts = biomeAttempts[biomeId];
-    for (let i = 0; i < attempts && placedTrees.length < 30; i++) {
-      if (candidates.length === 0) break;
-      const idx = chunkRng.int(0, candidates.length - 1);
-      const candidate = candidates[idx];
-      if (!candidate) continue;
-      const { wx, wz, h, bd } = candidate;
+      const surfaceBlock = chunk.getBlock(lx, h - 1, lz);
+      if (surfaceBlock !== B.GRASS && surfaceBlock !== B.DIRT &&
+          surfaceBlock !== B.PODZOL && surfaceBlock !== B.COARSE_DIRT &&
+          surfaceBlock !== B.SAND && surfaceBlock !== B.MYCELIUM) continue;
+
+      const densityNoise = (noise.noise2D(wx * 0.01, wz * 0.01) + 1) / 2;
+      const effectiveAttempts = bd.treeAttempts * (0.5 + densityNoise);
+      if (!cellRng.chance(effectiveAttempts / (CS / GRID_SIZE * CS / GRID_SIZE))) continue;
+
       let tooClose = false;
       for (const [tx, tz] of placedTrees) {
         if (Math.abs(wx - tx) < TREE_SPACING && Math.abs(wz - tz) < TREE_SPACING) {
@@ -465,18 +522,19 @@ export function generateFeatures(world, chunk, noise) {
         }
       }
       if (tooClose) continue;
+
       const types = Array.isArray(bd.treeType) ? bd.treeType : [bd.treeType];
       if (types.length === 0) continue;
-      const treeType = types[chunkRng.int(0, types.length - 1)];
+      const treeType = types[cellRng.int(0, types.length - 1)];
       const treeRng = new RNG((wx * 73856093) ^ (wz * 19349663) ^ (h * 83492791));
-      placeTree(world, wx, h, wz, treeType, treeRng);
+
+      const blocks = collectTreeBlocks(wx, h, wz, treeType, treeRng);
+      commitTreeBlocks(world, blocks);
       placedTrees.push([wx, wz]);
     }
   }
 
-
   // ---- 第二阶段: 地面装饰 (逐格) ----
-  let grassCount = 0;
   for (let lz = 0; lz < CS; lz++) {
     for (let lx = 0; lx < CS; lx++) {
       const wx = baseX + lx;
@@ -503,7 +561,6 @@ export function generateFeatures(world, chunk, noise) {
             surfaceBlock === B.PODZOL || surfaceBlock === B.COARSE_DIRT ||
             surfaceBlock === B.FARMLAND) {
           world.setBlock(wx, h, wz, B.TALL_GRASS, false);
-          grassCount++;
         }
       }
 
@@ -520,7 +577,6 @@ export function generateFeatures(world, chunk, noise) {
       }
     }
   }
-  console.log(`[Biome] chunk(${chunk.cx},${chunk.cz}) grass=${grassCount} seed=${(chunk.cx * 73856093) ^ (chunk.cz * 19349663) ^ (world.seed * 83492791)}`);
 }
 
 export { WATER_LEVEL };

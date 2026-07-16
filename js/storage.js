@@ -4,7 +4,7 @@
 // ============================================================
 
 const DB_NAME = 'ourcraft';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE_CHUNKS = 'chunks';
 const STORE_PLAYER = 'player';
 

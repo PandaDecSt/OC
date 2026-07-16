@@ -6,7 +6,7 @@ import * as C from './config.js';
 import { Noise } from './noise.js';
 import { Chunk } from './chunk.js';
 import { BLOCKS, getAtlasCanvas, ATLAS_COLS, TEX_COUNT } from './blocks.js';
-import { getBiomeAt, getHeightAt, generateTerrain, generateFeatures, WATER_LEVEL } from './biomes.js';
+import { getBiomeAt, getHeightAt, generateTerrain, generateFeatures, flushPendingTreeBlocks, WATER_LEVEL } from './biomes.js';
 import { generateStructures } from './structures.js';
 import { spawnEntitiesForChunk, createEntity } from './entities.js';
 import * as Storage from './storage.js';
@@ -117,6 +117,7 @@ export class World {
     } else {
       generateTerrain(chunk, this.noise);
     }
+    flushPendingTreeBlocks(this, chunk);
     try {
       if (this.dimConfig.generateFeatures) {
         this.dimConfig.generateFeatures(this, chunk, this.noise);
