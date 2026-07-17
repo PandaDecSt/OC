@@ -51,6 +51,7 @@ export class Game {
     this._autoSaveTimer = 0;
     this._storageReady = false;
 
+
   }
 
   _initRenderer() {
@@ -152,8 +153,12 @@ export class Game {
     document.addEventListener('mousemove', (e) => {
       if (!this.pointerLocked) return;
       const sens = 0.002;
-      this.player.rotation.yaw -= e.movementX * sens;
-      this.player.rotation.pitch -= e.movementY * sens;
+      const ax = Math.abs(e.movementX);
+      const ay = Math.abs(e.movementY);
+      const mx = Math.sign(e.movementX) * (ax <= 40 ? ax : 40 + (ax - 40) * 0.15);
+      const my = Math.sign(e.movementY) * (ay <= 40 ? ay : 40 + (ay - 40) * 0.15);
+      this.player.rotation.yaw -= mx * sens;
+      this.player.rotation.pitch -= my * sens;
       this.player.rotation.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.player.rotation.pitch));
     });
 
@@ -542,6 +547,7 @@ export class Game {
     if (!this.running) return;
     requestAnimationFrame(() => this._loop());
 
+    const _frameStart = performance.now();
     const now = performance.now();
     let dt = (now - this.lastTime) / 1000;
     this.lastTime = now;
@@ -558,6 +564,7 @@ export class Game {
 
     // 更新世界时间
     this.world.time += dt;
+
 
     // 更新玩家
     this.player.update(dt, this.input);
@@ -580,7 +587,7 @@ export class Game {
       this._uiUpdateTimer = 0;
       this._updateStats();
       this._updateInfo();
-      this._updateHotbar();
+
     }
 
     // 自动保存 (每 30 秒)
@@ -598,6 +605,9 @@ export class Game {
 
     // 渲染
     this.renderer.render(this.scene, this.camera);
+
+    const _frameMs = performance.now() - _frameStart;
+    if (_frameMs > 20) console.warn(`[帧耗时] ${_frameMs.toFixed(1)}ms (dt=${(dt*1000).toFixed(0)}ms)`);
   }
 
   stop() {

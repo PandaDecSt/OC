@@ -29,6 +29,7 @@ export class World {
     this.entities = new Map();
     this.entityList = [];
     this.pendingChunks = [];
+    this._pendingSet = new Set();
     this.maxLoadsPerFrame = 2;
     this.time = 0;
     this._storageCache = new Map();
@@ -119,6 +120,13 @@ export class World {
     }
     flushPendingTreeBlocks(this, chunk);
     try {
+      if (this.dimension === C.DIM.OVERWORLD) {
+        generateStructures(this, chunk, this.noise);
+      }
+    } catch (e) {
+      console.warn(`[World] generateStructures failed for chunk(${chunk.cx},${chunk.cz}):`, e.message);
+    }
+    try {
       if (this.dimConfig.generateFeatures) {
         this.dimConfig.generateFeatures(this, chunk, this.noise);
       } else {
@@ -126,13 +134,6 @@ export class World {
       }
     } catch (e) {
       console.warn(`[World] generateFeatures failed for chunk(${chunk.cx},${chunk.cz}):`, e.message);
-    }
-    try {
-      if (this.dimension === C.DIM.OVERWORLD) {
-        generateStructures(this, chunk, this.noise);
-      }
-    } catch (e) {
-      console.warn(`[World] generateStructures failed for chunk(${chunk.cx},${chunk.cz}):`, e.message);
     }
     try {
       if (this.dimension === C.DIM.OVERWORLD || this.dimension === C.DIM.NETHER ||
@@ -205,8 +206,9 @@ export class World {
         const d2 = dx * dx + dz * dz;
         if (d2 > RD * RD) continue;
         const cx = pcx + dx, cz = pcz + dz;
-        if (!this.getChunk(cx, cz) && !this.pendingChunks.some(p => p[0] === cx && p[1] === cz)) {
+        if (!this.getChunk(cx, cz) && !this._pendingSet.has(this.key(cx, cz))) {
           this.pendingChunks.push([cx, cz, d2]);
+          this._pendingSet.add(this.key(cx, cz));
           const dataLen = C.CHUNK_SIZE * C.CHUNK_HEIGHT * C.CHUNK_SIZE;
           Storage.preloadChunk(this.seed, this.dimension, cx, cz, dataLen, this._storageCache);
         }
@@ -218,6 +220,7 @@ export class World {
     let loaded = 0;
     while (loaded < this.maxLoadsPerFrame && this.pendingChunks.length > 0) {
       const [cx, cz] = this.pendingChunks.shift();
+      this._pendingSet.delete(this.key(cx, cz));
       if (this.getChunk(cx, cz)) continue;
       if (Math.abs(cx - pcx) > RD || Math.abs(cz - pcz) > RD) continue;
       const chunk = this.getOrCreateChunk(cx, cz);
@@ -266,9 +269,11 @@ export class World {
     }
 
     // 清理过期的待加载列表
-    this.pendingChunks = this.pendingChunks.filter(([cx, cz]) =>
-      Math.abs(cx - pcx) <= RD && Math.abs(cz - pcz) <= RD
-    );
+    this.pendingChunks = this.pendingChunks.filter(([cx, cz]) => {
+      const inRange = Math.abs(cx - pcx) <= RD && Math.abs(cz - pcz) <= RD;
+      if (!inRange) this._pendingSet.delete(this.key(cx, cz));
+      return inRange;
+    });
   }
 
   raycast(origin, dir, maxDist) {
@@ -389,6 +394,7 @@ export class World {
     this.entities.clear();
     this.entityList = [];
     this.pendingChunks = [];
+    this._pendingSet.clear();
     this._storageCache.clear();
   }
 }

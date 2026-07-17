@@ -33,6 +33,13 @@ export class Player {
     // 手部模型
     this.handMesh = this._createHand();
     this.blockHighlight = this._createBlockHighlight();
+
+    // 预分配临时对象，避免每帧 GC
+    this._eyePos = new THREE.Vector3();
+    this._lookDir = new THREE.Vector3(0, 0, -1);
+    this._lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._moveDir = new THREE.Vector3();
+    this._yAxis = new THREE.Vector3(0, 1, 0);
   }
 
   _initInventory() {
@@ -71,45 +78,41 @@ export class Player {
   }
 
   getEyePosition() {
-    return new THREE.Vector3(
-      this.position.x,
-      this.position.y + C.PLAYER_EYE,
-      this.position.z
-    );
+    this._eyePos.set(this.position.x, this.position.y + C.PLAYER_EYE, this.position.z);
+    return this._eyePos;
   }
 
   getLookDirection() {
-    const dir = new THREE.Vector3(0, 0, -1);
-    dir.applyEuler(new THREE.Euler(this.rotation.pitch, this.rotation.yaw, 0, 'YXZ'));
-    return dir;
+    this._lookDir.set(0, 0, -1);
+    this._lookEuler.set(this.rotation.pitch, this.rotation.yaw, 0, 'YXZ');
+    this._lookDir.applyEuler(this._lookEuler);
+    return this._lookDir;
   }
 
   updateCamera() {
-    const eye = this.getEyePosition();
-    this.camera.position.copy(eye);
-    this.camera.rotation.order = 'YXZ';
-    this.camera.rotation.y = this.rotation.yaw;
-    this.camera.rotation.x = this.rotation.pitch;
+    this._eyePos.set(this.position.x, this.position.y + C.PLAYER_EYE, this.position.z);
+    this.camera.position.copy(this._eyePos);
+    this.camera.rotation.set(this.rotation.pitch, this.rotation.yaw, 0, 'YXZ');
   }
 
   update(dt, input) {
     this._unstuck();
-    this.updateCamera();
+
 
     // 处理输入移动
-    const moveDir = new THREE.Vector3();
-    if (input.forward) moveDir.z -= 1;
-    if (input.back) moveDir.z += 1;
-    if (input.left) moveDir.x -= 1;
-    if (input.right) moveDir.x += 1;
+    this._moveDir.set(0, 0, 0);
+    if (input.forward) this._moveDir.z -= 1;
+    if (input.back) this._moveDir.z += 1;
+    if (input.left) this._moveDir.x -= 1;
+    if (input.right) this._moveDir.x += 1;
 
-    if (moveDir.lengthSq() > 0) {
-      moveDir.normalize();
-      moveDir.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.rotation.yaw);
+    if (this._moveDir.lengthSq() > 0) {
+      this._moveDir.normalize();
+      this._moveDir.applyAxisAngle(this._yAxis, this.rotation.yaw);
       const speed = this.flying ? C.FLY_SPEED : (this.sprinting ? C.SPRINT_SPEED : C.WALK_SPEED);
       const sneakMult = this.sneaking && !this.flying ? 0.4 : 1;
-      this.velocity.x = moveDir.x * speed * sneakMult;
-      this.velocity.z = moveDir.z * speed * sneakMult;
+      this.velocity.x = this._moveDir.x * speed * sneakMult;
+      this.velocity.z = this._moveDir.z * speed * sneakMult;
     } else {
       this.velocity.x *= 0.7;
       this.velocity.z *= 0.7;
@@ -201,6 +204,8 @@ export class Player {
 
     // 手部动画
     this._updateHandAnimation(dt, input);
+
+    this.updateCamera();
   }
 
   _unstuck() {

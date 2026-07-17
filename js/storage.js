@@ -4,7 +4,7 @@
 // ============================================================
 
 const DB_NAME = 'ourcraft';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const STORE_CHUNKS = 'chunks';
 const STORE_PLAYER = 'player';
 
@@ -195,6 +195,7 @@ export async function flush() {
     const store = tx.objectStore(STORE_CHUNKS);
     for (const item of batch) {
       if (item.type === 'chunk') {
+        if (!item.chunk.data) continue;
         const k = chunkKey(item.seed, item.dim, item.cx, item.cz);
         const compressed = rleEncode(item.chunk.data);
         store.put({ k, d: compressed, b: item.chunk.biomeMap, h: item.chunk.heightMap, m: item.chunk.modified ? 1 : 0 });

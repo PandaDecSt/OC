@@ -200,10 +200,10 @@ export function generateTerrain(chunk, noise) {
 // ---- 树木最大半径 (用于跨区块溢出检测) ----
 const TREE_MAX_RADIUS = 3;
 
-// ---- 收集树的所有方块 (不直接写入世界) ----
+// ---- 收集树的所有方块 (扁平数组: [wx, wy, wz, id, ...]) ----
 function collectTreeBlocks(x, y, z, type, rng) {
   const blocks = [];
-  const set = (dx, dy, dz, id) => blocks.push({ x: x + dx, y: y + dy, z: z + dz, id });
+  const set = (dx, dy, dz, id) => { blocks.push(x + dx, y + dy, z + dz, id); };
 
   if (type === 'oak') {
     const variant = rng.chance(0.1) ? 'balloon' : (rng.chance(0.3) ? 'fancy' : 'normal');
@@ -425,53 +425,78 @@ function collectTreeBlocks(x, y, z, type, rng) {
   return blocks;
 }
 
-// ---- 将收集的树方块写入世界 (处理跨区块溢出) ----
-function commitTreeBlocks(world, blocks) {
-  for (const b of blocks) {
-    const cx = Math.floor(b.x / C.CHUNK_SIZE);
-    const cz = Math.floor(b.z / C.CHUNK_SIZE);
-    const chunk = world.getChunk(cx, cz);
-    if (chunk && chunk.generated) {
-      const lx = b.x - cx * C.CHUNK_SIZE;
-      const lz = b.z - cz * C.CHUNK_SIZE;
-      if (b.y >= 0 && b.y < C.CHUNK_HEIGHT && lx >= 0 && lx < C.CHUNK_SIZE && lz >= 0 && lz < C.CHUNK_SIZE) {
-        const existing = chunk.data[chunk._idx(lx, b.y, lz)];
-        if (existing === B.AIR || C.isCross(existing)) {
-          chunk.data[chunk._idx(lx, b.y, lz)] = b.id;
-          chunk.dirty = true;
-          chunk.modified = true;
+// ---- 将收集的树方块写入世界 (扁平数组 [wx, wy, wz, id, ...]) ----
+function commitTreeBlocks(world, srcChunk, blocks) {
+  const srcCx = srcChunk.cx;
+  const srcCz = srcChunk.cz;
+  const CS = C.CHUNK_SIZE;
+  const CH = C.CHUNK_HEIGHT;
+  const CSS = CS * CS;
+
+  for (let i = 0; i < blocks.length; i += 4) {
+    const bx = blocks[i];
+    const by = blocks[i + 1];
+    const bz = blocks[i + 2];
+    const bid = blocks[i + 3];
+    const cx = Math.floor(bx / CS);
+    const cz = Math.floor(bz / CS);
+
+    if (cx === srcCx && cz === srcCz) {
+      const lx = bx - cx * CS;
+      const lz = bz - cz * CS;
+      if (by >= 0 && by < CH) {
+        const idx = lx + lz * CS + by * CSS;
+        if (srcChunk.data[idx] === B.AIR || C.isCross(srcChunk.data[idx])) {
+          srcChunk.data[idx] = bid;
         }
       }
     } else {
-      if (!world._pendingTreeBlocks) world._pendingTreeBlocks = [];
-      world._pendingTreeBlocks.push(b);
+      const chunk = world.getChunk(cx, cz);
+      if (chunk && chunk.generated) {
+        const lx = bx - cx * CS;
+        const lz = bz - cz * CS;
+        if (by >= 0 && by < CH && lx >= 0 && lx < CS && lz >= 0 && lz < CS) {
+          const idx = lx + lz * CS + by * CSS;
+          if (chunk.data[idx] === B.AIR || C.isCross(chunk.data[idx])) {
+            chunk.data[idx] = bid;
+            chunk.dirty = true;
+          }
+        }
+      } else {
+        if (!world._pendingTreeBlocks) world._pendingTreeBlocks = new Map();
+        const key = cx + ',' + cz;
+        let arr = world._pendingTreeBlocks.get(key);
+        if (!arr) { arr = []; world._pendingTreeBlocks.set(key, arr); }
+        arr.push(bx, by, bz, bid);
+      }
     }
   }
 }
 
 // ---- 延迟补放: 新区块生成时, 写入之前溢出的树方块 ----
 export function flushPendingTreeBlocks(world, chunk) {
-  if (!world._pendingTreeBlocks || world._pendingTreeBlocks.length === 0) return;
-  const cx = chunk.cx;
-  const cz = chunk.cz;
-  const remaining = [];
-  for (const b of world._pendingTreeBlocks) {
-    const bcx = Math.floor(b.x / C.CHUNK_SIZE);
-    const bcz = Math.floor(b.z / C.CHUNK_SIZE);
-    if (bcx === cx && bcz === cz) {
-      const lx = b.x - cx * C.CHUNK_SIZE;
-      const lz = b.z - cz * C.CHUNK_SIZE;
-      if (b.y >= 0 && b.y < C.CHUNK_HEIGHT && lx >= 0 && lx < C.CHUNK_SIZE && lz >= 0 && lz < C.CHUNK_SIZE) {
-        const existing = chunk.data[chunk._idx(lx, b.y, lz)];
-        if (existing === B.AIR || C.isCross(existing)) {
-          chunk.data[chunk._idx(lx, b.y, lz)] = b.id;
-        }
+  if (!world._pendingTreeBlocks || world._pendingTreeBlocks.size === 0) return;
+  const key = chunk.cx + ',' + chunk.cz;
+  const arr = world._pendingTreeBlocks.get(key);
+  if (!arr) return;
+  const CS = C.CHUNK_SIZE;
+  const CH = C.CHUNK_HEIGHT;
+  const CSS = CS * CS;
+  for (let i = 0; i < arr.length; i += 4) {
+    const bx = arr[i];
+    const by = arr[i + 1];
+    const bz = arr[i + 2];
+    const bid = arr[i + 3];
+    const lx = bx - chunk.cx * CS;
+    const lz = bz - chunk.cz * CS;
+    if (by >= 0 && by < CH && lx >= 0 && lx < CS && lz >= 0 && lz < CS) {
+      const idx = lx + lz * CS + by * CSS;
+      if (chunk.data[idx] === B.AIR || C.isCross(chunk.data[idx])) {
+        chunk.data[idx] = bid;
       }
-    } else {
-      remaining.push(b);
     }
   }
-  world._pendingTreeBlocks = remaining;
+  world._pendingTreeBlocks.delete(key);
 }
 
 // ---- 植被/装饰生成 (对标原版: 抖动网格 + 噪声密度 + 跨区块溢出) ----
@@ -529,7 +554,7 @@ export function generateFeatures(world, chunk, noise) {
       const treeRng = new RNG((wx * 73856093) ^ (wz * 19349663) ^ (h * 83492791));
 
       const blocks = collectTreeBlocks(wx, h, wz, treeType, treeRng);
-      commitTreeBlocks(world, blocks);
+      commitTreeBlocks(world, chunk, blocks);
       placedTrees.push([wx, wz]);
     }
   }
