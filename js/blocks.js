@@ -583,3 +583,127 @@ export function getUV(texIdx) {
 
 export const ATLAS_COLS = COLS;
 export const ATLAS_ROWS = () => Math.ceil(TEX_COUNT / COLS);
+
+// ---- 斜二测 3D 方块图标烘焙 ----
+const ICON_SIZE = 32;
+const _iconCache = new Map();
+
+function _sampleTex(texIdx, su, sv) {
+  const atlas = getAtlasCanvas();
+  const ctx = atlas.getContext('2d');
+  const col = texIdx % COLS;
+  const row = Math.floor(texIdx / COLS);
+  const px0 = Math.floor(col * TS + su * TS);
+  const py0 = Math.floor(row * TS + sv * TS);
+  const d = ctx.getImageData(px0, py0, 1, 1).data;
+  return [d[0], d[1], d[2], d[3]];
+}
+
+function _drawIsoFace(c, points, texIdx, shadeR, shadeG, shadeB) {
+  const atlas = getAtlasCanvas();
+  const col = texIdx % COLS;
+  const row = Math.floor(texIdx / COLS);
+  const minX = Math.min(...points.map(p => p[0]));
+  const maxX = Math.max(...points.map(p => p[0]));
+  const minY = Math.min(...points.map(p => p[1]));
+  const maxY = Math.max(...points.map(p => p[1]));
+  for (let py = Math.floor(minY); py <= Math.ceil(maxY); py++) {
+    for (let px = Math.floor(minX); px <= Math.ceil(maxX); px++) {
+      let cx = px + 0.5, cy = py + 0.5;
+      let u = -1, v = -1;
+      if (points.length === 4) {
+        const [p0, p1, p2, p3] = points;
+        const dx1 = p1[0] - p0[0], dy1 = p1[1] - p0[1];
+        const dx2 = p3[0] - p0[0], dy2 = p3[1] - p0[1];
+        const det = dx1 * dy2 - dy1 * dx2;
+        if (Math.abs(det) > 0.01) {
+          const rx = cx - p0[0], ry = cy - p0[1];
+          const s = (rx * dy2 - ry * dx2) / det;
+          const t = (dx1 * ry - dy1 * rx) / det;
+          if (s >= -0.01 && s <= 1.01 && t >= -0.01 && t <= 1.01) {
+            u = s; v = t;
+          }
+        }
+      }
+      if (u >= 0 && v >= 0) {
+        const [r, g, b, a] = _sampleTex(texIdx, u, v);
+        if (a > 64) {
+          const idx = (py * ICON_SIZE + px) * 4;
+          c.data[idx] = Math.min(255, r * shadeR) | 0;
+          c.data[idx + 1] = Math.min(255, g * shadeG) | 0;
+          c.data[idx + 2] = Math.min(255, b * shadeB) | 0;
+          c.data[idx + 3] = 255;
+        }
+      }
+    }
+  }
+}
+
+export function bakeBlockIcon(blockId) {
+  if (_iconCache.has(blockId)) return _iconCache.get(blockId);
+  const b = BLOCKS[blockId];
+  if (!b || b.cross) {
+    const canvas = document.createElement('canvas');
+    canvas.width = ICON_SIZE;
+    canvas.height = ICON_SIZE;
+    const ctx = canvas.getContext('2d');
+    if (b && b.cross) {
+      const atlas = getAtlasCanvas();
+      const texIdx = b.side;
+      const col = texIdx % COLS;
+      const row = Math.floor(texIdx / COLS);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(atlas, col * TS, row * TS, TS, TS, 4, 4, ICON_SIZE - 8, ICON_SIZE - 8);
+    }
+    _iconCache.set(blockId, canvas);
+    return canvas;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = ICON_SIZE;
+  canvas.height = ICON_SIZE;
+  const c = canvas.getContext('2d');
+  const imgData = c.createImageData(ICON_SIZE, ICON_SIZE);
+
+  const S = ICON_SIZE;
+  const hw = S * 0.46;
+  const hh = S * 0.23;
+  const topY = S * 0.08;
+  const midY = topY + hh;
+  const botY = midY + hh;
+  const leftX = S * 0.5 - hw;
+  const rightX = S * 0.5 + hw;
+  const centerX = S * 0.5;
+
+  const topFace = [
+    [centerX, topY],
+    [rightX, midY],
+    [centerX, botY],
+    [leftX, midY],
+  ];
+  const leftFace = [
+    [leftX, midY],
+    [centerX, botY],
+    [centerX, S - 2],
+    [leftX - (rightX - centerX), S - 2 - (botY - midY)],
+  ];
+  const rightFace = [
+    [centerX, botY],
+    [rightX, midY],
+    [rightX + (centerX - leftX), S - 2 - (botY - midY)],
+    [centerX, S - 2],
+  ];
+
+  _drawIsoFace(imgData, leftFace, b.side, 0.6, 0.6, 0.6);
+  _drawIsoFace(imgData, rightFace, b.side, 0.8, 0.8, 0.8);
+  _drawIsoFace(imgData, topFace, b.top, 1.0, 1.0, 1.0);
+
+  c.putImageData(imgData, 0, 0);
+  _iconCache.set(blockId, canvas);
+  return canvas;
+}
+
+export function getBlockIconURL(blockId) {
+  const c = bakeBlockIcon(blockId);
+  return c.toDataURL();
+}

@@ -6,7 +6,7 @@ import * as C from './config.js';
 import { World } from './world.js';
 import { Player } from './player.js';
 import { DIM_CONFIGS } from './dimensions.js';
-import { BLOCKS, getAtlasCanvas } from './blocks.js';
+import { BLOCKS, getAtlasCanvas, bakeBlockIcon } from './blocks.js';
 import * as Storage from './storage.js';
 
 // 主世界配置
@@ -167,9 +167,11 @@ export class Game {
       if (e.button === 0) {
         this.input.mouseLeft = true;
         this.player.breakBlock(this.world);
+        this.player._interactCd = C.BLOCK_INTERACT_CD;
       } else if (e.button === 2) {
         this.input.mouseRight = true;
         this.player.placeBlock(this.world);
+        this.player._interactCd = C.BLOCK_INTERACT_CD;
       }
     });
 
@@ -197,13 +199,21 @@ export class Game {
 
   _onKeyDown(e) {
     switch (e.code) {
-      case 'KeyW': this.input.forward = true; break;
+      case 'KeyW':
+        this.input.forward = true;
+        const now = performance.now() / 1000;
+        if (now - this.player._lastWPress < C.DOUBLE_W_WINDOW) {
+          this.player._doubleWSprint = true;
+          this.player.sprinting = true;
+        }
+        this.player._lastWPress = now;
+        break;
       case 'KeyS': this.input.back = true; break;
       case 'KeyA': this.input.left = true; break;
       case 'KeyD': this.input.right = true; break;
       case 'Space': this.input.jump = true; e.preventDefault(); break;
       case 'ShiftLeft': this.input.sneak = true; break;
-      case 'ControlLeft': this.input.sprint = true; break;
+      case 'ControlLeft': case 'ControlRight': this.input.sprint = true; e.preventDefault(); break;
       case 'KeyF': this.player.toggleFly(); break;
       case 'Digit1': case 'Digit2': case 'Digit3':
       case 'Digit4': case 'Digit5': case 'Digit6':
@@ -236,7 +246,7 @@ export class Game {
       case 'KeyD': this.input.right = false; break;
       case 'Space': this.input.jump = false; break;
       case 'ShiftLeft': this.input.sneak = false; break;
-      case 'ControlLeft': this.input.sprint = false; break;
+      case 'ControlLeft': case 'ControlRight': this.input.sprint = false; break;
     }
   }
 
@@ -299,6 +309,7 @@ export class Game {
   _toggleInventory() {
     if (this.invEl.style.display === 'block') {
       this.invEl.style.display = 'none';
+      this._cursorSlot = null;
       if (this.pointerLocked) this.canvas.requestPointerLock();
     } else {
       document.exitPointerLock();
@@ -349,6 +360,19 @@ export class Game {
     this.invEl.style.display = 'none';
     this.uiRoot.appendChild(this.invEl);
 
+    // 拖拽光标物品
+    this._cursorSlot = null;
+    this._cursorEl = document.createElement('div');
+    this._cursorEl.className = 'cursor-item';
+    this._cursorEl.style.display = 'none';
+    this.uiRoot.appendChild(this._cursorEl);
+    document.addEventListener('mousemove', (e) => {
+      if (this._cursorSlot) {
+        this._cursorEl.style.left = (e.clientX + 12) + 'px';
+        this._cursorEl.style.top = (e.clientY + 12) + 'px';
+      }
+    });
+
     // 加载提示
     this.loadingEl = document.createElement('div');
     this.loadingEl.className = 'loading';
@@ -363,7 +387,7 @@ export class Game {
       <div class="help-row"><kbd>WASD</kbd> 移动</div>
       <div class="help-row"><kbd>空格</kbd> 跳跃 / 向上飞</div>
       <div class="help-row"><kbd>Shift</kbd> 蹲下 / 向下飞</div>
-      <div class="help-row"><kbd>Ctrl</kbd> 加速冲刺</div>
+      <div class="help-row"><kbd>Ctrl</kbd> / <kbd>双击W</kbd> 加速冲刺</div>
       <div class="help-row"><kbd>F</kbd> 切换飞行模式</div>
       <div class="help-row"><kbd>鼠标左键</kbd> 破坏方块</div>
       <div class="help-row"><kbd>鼠标右键</kbd> 放置方块</div>
@@ -389,7 +413,6 @@ export class Game {
     for (let i = 0; i < 9; i++) {
       const slot = this.player.inventory[i];
       const selected = i === this.player.selectedSlot ? ' selected' : '';
-      const blockName = slot ? BLOCKS[slot.id]?.name || '' : '';
       const icon = slot ? this._getBlockIcon(slot.id) : '';
       html += `<div class="hotbar-slot${selected}" data-slot="${i}">
         ${icon}
@@ -398,8 +421,6 @@ export class Game {
       </div>`;
     }
     this.hotbarEl.innerHTML = html;
-
-    // 点击切换
     this.hotbarEl.querySelectorAll('.hotbar-slot').forEach(el => {
       el.addEventListener('click', () => {
         this.player.selectSlot(parseInt(el.dataset.slot));
@@ -408,31 +429,131 @@ export class Game {
     });
   }
 
-  _getBlockIcon(blockId) {
-    // 用颜色块作为图标
-    const b = BLOCKS[blockId];
-    if (!b) return '';
-    const texIdx = b.side;
-    const col = texIdx % 16;
-    const row = Math.floor(texIdx / 16);
-    const x = -col * 32;
-    const y = -row * 32;
-    return `<div class="block-icon" style="background-position: ${x}px ${y}px"></div>`;
+  _slotHtml(i, extraClass) {
+    const slot = this.player.inventory[i];
+    const blockName = slot ? BLOCKS[slot.id]?.name || '' : '';
+    const icon = slot ? this._getBlockIcon(slot.id) : '';
+    return `<div class="inv-slot${extraClass ? ' ' + extraClass : ''}" data-slot="${i}" title="${blockName}">
+      ${icon}
+      ${slot ? `<span class="slot-count">${slot.count}</span>` : ''}
+    </div>`;
   }
 
   _renderInventory() {
-    let html = '<div class="inv-title">背包</div><div class="inv-grid">';
-    for (let i = 0; i < 36; i++) {
-      const slot = this.player.inventory[i];
-      const blockName = slot ? BLOCKS[slot.id]?.name || '' : '';
-      const icon = slot ? this._getBlockIcon(slot.id) : '';
-      html += `<div class="inv-slot" data-slot="${i}" title="${blockName}">
-        ${icon}
-        ${slot ? `<span class="slot-count">${slot.count}</span>` : ''}
-      </div>`;
+    let html = '<div class="inv-title">背包</div>';
+    html += '<div class="inv-section-label">背包</div>';
+    html += '<div class="inv-grid">';
+    for (let i = 9; i < 36; i++) {
+      html += this._slotHtml(i);
+    }
+    html += '</div>';
+    html += '<div class="inv-section-label">快捷栏</div>';
+    html += '<div class="inv-grid inv-hotbar-row">';
+    for (let i = 0; i < 9; i++) {
+      const sel = i === this.player.selectedSlot ? ' inv-selected' : '';
+      html += this._slotHtml(i, sel ? 'inv-selected' : '');
     }
     html += '</div>';
     this.invEl.innerHTML = html;
+    this._bindInvSlotEvents();
+  }
+
+  _bindInvSlotEvents() {
+    this.invEl.querySelectorAll('.inv-slot').forEach(el => {
+      const idx = parseInt(el.dataset.slot);
+      el.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        if (e.button === 0) this._invLeftClick(idx);
+        else if (e.button === 1) this._invMiddleClick(idx);
+      });
+      el.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        this._invRightClick(idx);
+      });
+    });
+  }
+
+  _invLeftClick(idx) {
+    const inv = this.player.inventory;
+    if (!this._cursorSlot) {
+      if (inv[idx]) {
+        this._cursorSlot = { id: inv[idx].id, count: inv[idx].count };
+        inv[idx] = null;
+      }
+    } else {
+      if (!inv[idx]) {
+        inv[idx] = { id: this._cursorSlot.id, count: this._cursorSlot.count };
+        this._cursorSlot = null;
+      } else if (inv[idx].id === this._cursorSlot.id) {
+        const space = 64 - inv[idx].count;
+        const add = Math.min(space, this._cursorSlot.count);
+        inv[idx].count += add;
+        this._cursorSlot.count -= add;
+        if (this._cursorSlot.count <= 0) this._cursorSlot = null;
+      } else {
+        const tmp = { id: inv[idx].id, count: inv[idx].count };
+        inv[idx] = { id: this._cursorSlot.id, count: this._cursorSlot.count };
+        this._cursorSlot = tmp;
+      }
+    }
+    this._refreshInventoryUI();
+  }
+
+  _invRightClick(idx) {
+    const inv = this.player.inventory;
+    if (!this._cursorSlot) {
+      if (inv[idx] && inv[idx].count > 1) {
+        const half = Math.ceil(inv[idx].count / 2);
+        this._cursorSlot = { id: inv[idx].id, count: half };
+        inv[idx].count -= half;
+      } else if (inv[idx]) {
+        this._cursorSlot = { id: inv[idx].id, count: inv[idx].count };
+        inv[idx] = null;
+      }
+    } else {
+      if (!inv[idx] && this._cursorSlot.count > 0) {
+        inv[idx] = { id: this._cursorSlot.id, count: 1 };
+        this._cursorSlot.count--;
+        if (this._cursorSlot.count <= 0) this._cursorSlot = null;
+      } else if (inv[idx] && inv[idx].id === this._cursorSlot.id && inv[idx].count < 64 && this._cursorSlot.count > 0) {
+        inv[idx].count++;
+        this._cursorSlot.count--;
+        if (this._cursorSlot.count <= 0) this._cursorSlot = null;
+      }
+    }
+    this._refreshInventoryUI();
+  }
+
+  _invMiddleClick(idx) {
+    const inv = this.player.inventory;
+    if (inv[idx] && !this._cursorSlot) {
+      this._cursorSlot = { id: inv[idx].id, count: inv[idx].count };
+    }
+    this._refreshInventoryUI();
+  }
+
+  _refreshInventoryUI() {
+    this._updateHotbar();
+    if (this.invEl.style.display === 'block') this._renderInventory();
+    this._updateCursorEl();
+  }
+
+  _updateCursorEl() {
+    if (this._cursorSlot) {
+      const icon = this._getBlockIcon(this._cursorSlot.id);
+      this._cursorEl.innerHTML = icon + `<span class="slot-count">${this._cursorSlot.count}</span>`;
+      this._cursorEl.style.display = 'block';
+    } else {
+      this._cursorEl.style.display = 'none';
+    }
+  }
+
+  _getBlockIcon(blockId) {
+    const b = BLOCKS[blockId];
+    if (!b) return '';
+    const iconCanvas = bakeBlockIcon(blockId);
+    const url = iconCanvas.toDataURL();
+    return `<div class="block-icon-3d" style="background-image:url(${url})"></div>`;
   }
 
   _updateStats() {
@@ -568,6 +689,27 @@ export class Game {
 
     // 更新玩家
     this.player.update(dt, this.input);
+
+    // 持续方块交互 (按住鼠标)
+    if (this.pointerLocked) {
+      if (this.input.mouseLeft) {
+        if (this.player._interactCd <= 0) {
+          this.player.breakBlock(this.world);
+          this.player._interactCd = C.BLOCK_INTERACT_CD;
+          this._updateHotbar();
+        }
+      }
+      if (this.input.mouseRight) {
+        if (this.player._interactCd <= 0) {
+          this.player.placeBlock(this.world);
+          this.player._interactCd = C.BLOCK_INTERACT_CD;
+          this._updateHotbar();
+        }
+      }
+      if (this.player._interactCd > 0) this.player._interactCd -= dt;
+    } else {
+      if (this.player._interactCd > 0) this.player._interactCd -= dt;
+    }
 
     // 更新世界 (区块加载/卸载)
     this.world.update(this.player.position.x, this.player.position.z);

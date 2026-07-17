@@ -3,7 +3,7 @@
 // ============================================================
 import * as THREE from 'three';
 import * as C from './config.js';
-import { BLOCKS } from './blocks.js';
+import { BLOCKS, getAtlasCanvas, getFaceTex, ATLAS_COLS, ATLAS_ROWS } from './blocks.js';
 
 export class Player {
   constructor(camera, world) {
@@ -24,14 +24,23 @@ export class Player {
     this.inventory = this._initInventory();
     this.breakingBlock = null;
     this.breakProgress = 0;
-    this.placeCooldown = 0;
+    this._interactCd = 0;
+    this._lastWPress = 0;
+    this._doubleWSprint = false;
+
     this.fallDistance = 0;
     this.inWater = false;
     this.air = 300;
     this.maxAir = 300;
 
     // 手部模型
-    this.handMesh = this._createHand();
+    this.handGroup = new THREE.Group();
+    this.handGroup.position.set(0.5, -0.5, -0.8);
+    this.camera.add(this.handGroup);
+    this._armMesh = this._createArm();
+    this._heldMesh = null;
+    this._heldBlockId = -1;
+    this.handGroup.add(this._armMesh);
     this.blockHighlight = this._createBlockHighlight();
 
     // 预分配临时对象，避免每帧 GC
@@ -58,14 +67,88 @@ export class Player {
     return slots;
   }
 
-  _createHand() {
-    const geo = new THREE.BoxGeometry(0.4, 0.4, 0.4);
+  _createArm() {
+    const geo = new THREE.BoxGeometry(0.25, 0.6, 0.25);
     const mat = new THREE.MeshLambertMaterial({ color: 0xE8B890 });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(0.5, -0.5, -0.8);
-    mesh.rotation.set(0, 0, 0);
-    this.camera.add(mesh);
+    mesh.position.set(0, -0.15, 0.1);
     return mesh;
+  }
+
+  _createHeldBlock(blockId) {
+    const b = BLOCKS[blockId];
+    if (!b) return null;
+    const atlasCanvas = getAtlasCanvas();
+    const texture = new THREE.CanvasTexture(atlasCanvas);
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.flipY = false;
+    texture.colorSpace = THREE.SRGBColorSpace;
+
+    const rows = ATLAS_ROWS();
+    const materials = [];
+    const faceTexIdx = [
+      getFaceTex(blockId, 4),
+      getFaceTex(blockId, 5),
+      getFaceTex(blockId, 2),
+      getFaceTex(blockId, 3),
+      getFaceTex(blockId, 0),
+      getFaceTex(blockId, 1),
+    ];
+    const shades = [0.6, 0.6, 1.0, 0.5, 0.8, 0.8];
+    for (let i = 0; i < 6; i++) {
+      const ti = faceTexIdx[i];
+      const col = ti % ATLAS_COLS;
+      const row = Math.floor(ti / ATLAS_COLS);
+      const u0 = col / ATLAS_COLS;
+      const v0 = row / rows;
+      const du = 1 / ATLAS_COLS;
+      const dv = 1 / rows;
+      const s = shades[i];
+      const mat = new THREE.MeshLambertMaterial({
+        map: texture,
+        color: new THREE.Color(s, s, s),
+      });
+      mat.map = texture.clone();
+      mat.map.repeat.set(du, dv);
+      mat.map.offset.set(u0, v0);
+      mat.map.magFilter = THREE.NearestFilter;
+      mat.map.minFilter = THREE.NearestFilter;
+      mat.map.flipY = false;
+      mat.map.needsUpdate = true;
+      materials.push(mat);
+    }
+
+    const geo = new THREE.BoxGeometry(0.35, 0.35, 0.35);
+    const mesh = new THREE.Mesh(geo, materials);
+    mesh.position.set(0, 0.2, -0.1);
+    mesh.rotation.set(0.3, 0.5, 0);
+    return mesh;
+  }
+
+  _updateHeldItem() {
+    const slot = this.inventory[this.selectedSlot];
+    const blockId = slot ? slot.id : -1;
+    if (blockId === this._heldBlockId) return;
+    this._heldBlockId = blockId;
+    if (this._heldMesh) {
+      this.handGroup.remove(this._heldMesh);
+      this._heldMesh.geometry.dispose();
+      if (Array.isArray(this._heldMesh.material)) {
+        this._heldMesh.material.forEach(m => { m.map?.dispose(); m.dispose(); });
+      } else {
+        this._heldMesh.material.map?.dispose();
+        this._heldMesh.material.dispose();
+      }
+      this._heldMesh = null;
+    }
+    if (blockId >= 0) {
+      this._heldMesh = this._createHeldBlock(blockId);
+      if (this._heldMesh) this.handGroup.add(this._heldMesh);
+      this._armMesh.visible = false;
+    } else {
+      this._armMesh.visible = true;
+    }
   }
 
   _createBlockHighlight() {
@@ -98,6 +181,17 @@ export class Player {
   update(dt, input) {
     this._unstuck();
 
+    // 冲刺判定: Ctrl 或 双击W
+    if (input.sprint) {
+      this.sprinting = true;
+    } else if (!input.forward) {
+      this.sprinting = false;
+      this._doubleWSprint = false;
+    }
+    if (this._doubleWSprint && !input.forward) {
+      this._doubleWSprint = false;
+      this.sprinting = false;
+    }
 
     // 处理输入移动
     this._moveDir.set(0, 0, 0);
@@ -109,7 +203,8 @@ export class Player {
     if (this._moveDir.lengthSq() > 0) {
       this._moveDir.normalize();
       this._moveDir.applyAxisAngle(this._yAxis, this.rotation.yaw);
-      const speed = this.flying ? C.FLY_SPEED : (this.sprinting ? C.SPRINT_SPEED : C.WALK_SPEED);
+      const sprintMult = this.sprinting ? 1.5 : 1;
+      const speed = this.flying ? C.FLY_SPEED * sprintMult : (this.sprinting ? C.SPRINT_SPEED : C.WALK_SPEED);
       const sneakMult = this.sneaking && !this.flying ? 0.4 : 1;
       this.velocity.x = this._moveDir.x * speed * sneakMult;
       this.velocity.z = this._moveDir.z * speed * sneakMult;
@@ -120,8 +215,9 @@ export class Player {
 
     // 跳跃 / 飞行
     if (this.flying) {
-      if (input.jump) this.velocity.y = C.FLY_SPEED * 0.6;
-      else if (input.sneak) this.velocity.y = -C.FLY_SPEED * 0.6;
+      const flySprint = this.sprinting ? 1.5 : 1;
+      if (input.jump) this.velocity.y = C.FLY_SPEED * 0.6 * flySprint;
+      else if (input.sneak) this.velocity.y = -C.FLY_SPEED * 0.6 * flySprint;
       else this.velocity.y *= 0.8;
     } else {
       if (input.jump && this.onGround) {
@@ -199,8 +295,12 @@ export class Player {
       this.respawn();
     }
 
-    // 冷却
-    if (this.placeCooldown > 0) this.placeCooldown -= dt;
+
+    // FOV 过渡
+    const targetFov = this.sprinting ? C.FOV_SPRINT : C.FOV_NORMAL;
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, C.SPRINT_FOV_LERP * dt);
+    this.camera.updateProjectionMatrix();
+
 
     // 手部动画
     this._updateHandAnimation(dt, input);
@@ -286,21 +386,20 @@ export class Player {
   }
 
   _updateHandAnimation(dt, input) {
-    // 行走时手部摆动
     if (input.forward || input.back || input.left || input.right) {
       const t = performance.now() * 0.008;
-      this.handMesh.position.x = 0.5 + Math.sin(t) * 0.03;
-      this.handMesh.position.y = -0.5 + Math.abs(Math.cos(t)) * 0.03;
+      this.handGroup.position.x = 0.5 + Math.sin(t) * 0.03;
+      this.handGroup.position.y = -0.5 + Math.abs(Math.cos(t)) * 0.03;
     } else {
-      this.handMesh.position.x = 0.5;
-      this.handMesh.position.y = -0.5;
+      this.handGroup.position.x = 0.5;
+      this.handGroup.position.y = -0.5;
     }
-    // 挖掘动画
     if (input.mouseLeft) {
-      this.handMesh.rotation.x = -0.8;
+      this.handGroup.rotation.x = -0.8;
     } else {
-      this.handMesh.rotation.x *= 0.8;
+      this.handGroup.rotation.x *= 0.8;
     }
+    this._updateHeldItem();
   }
 
   // 方块交互
@@ -311,24 +410,20 @@ export class Player {
   }
 
   breakBlock(world) {
-    if (this.placeCooldown > 0) return;
     const hit = this.raycastBlock();
     if (!hit) return;
     const blockId = world.getBlock(hit.x, hit.y, hit.z);
+    if (blockId === C.B.AIR) return;
     world.setBlock(hit.x, hit.y, hit.z, C.B.AIR, true);
-    // 添加到物品栏
     this._addToInventory(blockId, 1);
-    this.placeCooldown = 0.18;
   }
 
   placeBlock(world) {
-    if (this.placeCooldown > 0) return;
     const slot = this.inventory[this.selectedSlot];
     if (!slot || slot.count <= 0) return;
     const hit = this.raycastBlock();
     if (!hit) return;
 
-    // 检查放置位置不与玩家重叠
     const px = Math.floor(this.position.x);
     const py = Math.floor(this.position.y);
     const pz = Math.floor(this.position.z);
@@ -337,23 +432,23 @@ export class Player {
     world.setBlock(hit.px, hit.py, hit.pz, slot.id, true);
     slot.count--;
     if (slot.count <= 0) this.inventory[this.selectedSlot] = null;
-    this.placeCooldown = 0.2;
   }
 
   _addToInventory(blockId, count) {
-    // 先尝试堆叠
-    for (let i = 0; i < 36; i++) {
+    let remaining = count;
+    for (let i = 0; i < 36 && remaining > 0; i++) {
       const s = this.inventory[i];
       if (s && s.id === blockId && s.count < 64) {
-        s.count += count;
-        return;
+        const add = Math.min(remaining, 64 - s.count);
+        s.count += add;
+        remaining -= add;
       }
     }
-    // 找空槽
-    for (let i = 0; i < 36; i++) {
+    for (let i = 0; i < 36 && remaining > 0; i++) {
       if (!this.inventory[i]) {
-        this.inventory[i] = { id: blockId, count };
-        return;
+        const add = Math.min(remaining, 64);
+        this.inventory[i] = { id: blockId, count: add };
+        remaining -= add;
       }
     }
   }

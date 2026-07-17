@@ -14,10 +14,15 @@ export const PLAYER_WIDTH = 0.6;
 export const PLAYER_EYE = 1.6;
 export const GRAVITY = 28;
 export const JUMP_VELOCITY = 9.2;
-export const WALK_SPEED = 4.6;
-export const SPRINT_SPEED = 7.5;
-export const FLY_SPEED = 12;
+export const WALK_SPEED = 6.5;
+export const SPRINT_SPEED = 12;
+export const FLY_SPEED = 20;
 export const REACH_DISTANCE = 6;
+export const FOV_NORMAL = 75;
+export const FOV_SPRINT = 90;
+export const SPRINT_FOV_LERP = 8;
+export const DOUBLE_W_WINDOW = 0.35;
+export const BLOCK_INTERACT_CD = 0.05;
 
 // 维度 ID
 export const DIM = {

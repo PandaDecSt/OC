@@ -128,6 +128,15 @@ body {
   image-rendering: pixelated;
 }
 
+.block-icon-3d {
+  width: 32px;
+  height: 32px;
+  margin: 8px auto;
+  background-size: 32px 32px;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
 /* ---- 状态栏 ---- */
 .stats {
   position: absolute;
@@ -302,6 +311,61 @@ body {
 
 .inv-slot:hover {
   border-color: rgba(255, 255, 255, 0.6);
+}
+
+.inv-slot.inv-selected {
+  border-color: #fff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.4);
+}
+
+.inv-section-label {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+  margin: 10px 0 4px 2px;
+}
+
+.inv-hotbar-row {
+  margin-top: 2px;
+}
+
+.cursor-item {
+  position: fixed;
+  width: 52px;
+  height: 52px;
+  background: rgba(80, 80, 80, 0.7);
+  border: 2px solid #fff;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 100;
+  padding: 0;
+}
+
+.cursor-item .block-icon {
+  width: 32px;
+  height: 32px;
+  margin: 8px auto;
+  background-image: var(--atlas-url);
+  background-size: 512px auto;
+  image-rendering: pixelated;
+}
+
+.cursor-item .block-icon-3d {
+  width: 32px;
+  height: 32px;
+  margin: 8px auto;
+  background-size: 32px 32px;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+.cursor-item .slot-count {
+  position: absolute;
+  bottom: 2px;
+  right: 4px;
+  font-size: 13px;
+  font-weight: bold;
+  color: #fff;
+  text-shadow: 1px 1px 2px #000;
 }
 
 /* ---- 加载提示 ---- */
