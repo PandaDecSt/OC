@@ -6,7 +6,7 @@ import * as C from './config.js';
 import { World } from './world.js';
 import { Player } from './player.js';
 import { DIM_CONFIGS } from './dimensions.js';
-import { BLOCKS, getAtlasCanvas, bakeBlockIcon } from './blocks.js';
+import { BLOCKS, getAtlasCanvas, getBlockIconURL } from './blocks.js';
 import * as Storage from './storage.js';
 
 // 主世界配置
@@ -235,6 +235,11 @@ export class Game {
         // 随机传送
         this._teleportRandom();
         break;
+      case 'F3':
+        // 调试: 输出区块状态
+        e.preventDefault();
+        this._debugChunks();
+        break;
     }
   }
 
@@ -269,6 +274,28 @@ export class Game {
     const h = this.world.getHeightAt(Math.floor(x), Math.floor(z));
     this.player.position.set(x + 0.5, h + 2, z + 0.5);
     this.player.velocity.set(0, 0, 0);
+  }
+
+  _debugChunks() {
+    const pcx = Math.floor(this.player.position.x / C.CHUNK_SIZE);
+    const pcz = Math.floor(this.player.position.z / C.CHUNK_SIZE);
+    const info = this.world.debugChunkStatus(pcx, pcz);
+    console.group(`[Debug Chunks] Player chunk: (${pcx}, ${pcz})`);
+    console.log(`Total loaded: ${info.totalChunks}, Pending: ${info.pendingCount}, Pending unload: ${info.pendingUnloadCount}`);
+    const noMesh = info.chunks.filter(c => c.generated && !c.hasMesh);
+    const emptyMesh = info.chunks.filter(c => c.hasMesh && c.opaqueVerts === 0 && c.transVerts === 0 && c.crossVerts === 0);
+    const withMesh = info.chunks.filter(c => c.hasMesh && (c.opaqueVerts > 0 || c.transVerts > 0 || c.crossVerts > 0));
+    console.log(`With mesh: ${withMesh.length}, Generated but no mesh: ${noMesh.length}, Has mesh but 0 verts: ${emptyMesh.length}`);
+    if (noMesh.length > 0) {
+      console.log('Generated but no mesh:', noMesh.map(c => `(${c.cx},${c.cz}) d2=${c.d2}`));
+    }
+    if (emptyMesh.length > 0) {
+      console.log('Has mesh but 0 verts:', emptyMesh.map(c => `(${c.cx},${c.cz}) d2=${c.d2}`));
+    }
+    console.log('All chunks (by distance):', info.chunks.map(c =>
+      `(${c.cx},${c.cz}) gen=${c.generated} dirty=${c.dirty} mesh=${c.hasMesh} verts=[${c.opaqueVerts},${c.transVerts},${c.crossVerts}]`
+    ));
+    console.groupEnd();
   }
 
   _showDimMenu() {
@@ -331,17 +358,19 @@ export class Game {
     this.hotbarEl = document.createElement('div');
     this.hotbarEl.className = 'hotbar';
     this.uiRoot.appendChild(this.hotbarEl);
-    this._updateHotbar();
+    this._initHotbarDOM();
 
     // 状态栏 (生命/饥饿)
     this.statsEl = document.createElement('div');
     this.statsEl.className = 'stats';
     this.uiRoot.appendChild(this.statsEl);
+    this._initStatsDOM();
 
     // 信息栏
     this.infoEl = document.createElement('div');
     this.infoEl.className = 'info-panel';
     this.uiRoot.appendChild(this.infoEl);
+    this._initInfoDOM();
 
     // 维度提示
     this.dimToastEl = document.createElement('div');
@@ -379,7 +408,7 @@ export class Game {
     this.loadingEl.textContent = '生成世界中...';
     this.uiRoot.appendChild(this.loadingEl);
 
-    // 帮助面板
+    // 帮助面板 (仅初始化一次，不频繁更新)
     this.helpEl = document.createElement('div');
     this.helpEl.className = 'help-panel';
     this.helpEl.innerHTML = `
@@ -399,7 +428,6 @@ export class Game {
       <div class="help-row"><kbd>点击屏幕</kbd> 锁定鼠标视角</div>
     `;
     this.uiRoot.appendChild(this.helpEl);
-
     setTimeout(() => { this.helpEl.style.opacity = '0'; }, 8000);
 
     // 设置方块图标的纹理图集 URL
@@ -408,25 +436,115 @@ export class Game {
     document.documentElement.style.setProperty('--atlas-url', `url(${atlasURL})`);
   }
 
-  _updateHotbar() {
-    let html = '';
-    for (let i = 0; i < 9; i++) {
-      const slot = this.player.inventory[i];
-      const selected = i === this.player.selectedSlot ? ' selected' : '';
-      const icon = slot ? this._getBlockIcon(slot.id) : '';
-      html += `<div class="hotbar-slot${selected}" data-slot="${i}">
-        ${icon}
-        ${slot ? `<span class="slot-count">${slot.count}</span>` : ''}
-        <span class="slot-key">${i + 1}</span>
-      </div>`;
+  _initStatsDOM() {
+    const heartsDiv = document.createElement('div');
+    heartsDiv.className = 'hearts';
+    this._heartEls = [];
+    for (let i = 0; i < 10; i++) {
+      const span = document.createElement('span');
+      span.className = 'heart';
+      span.textContent = '\u2665';
+      heartsDiv.appendChild(span);
+      this._heartEls.push(span);
     }
-    this.hotbarEl.innerHTML = html;
-    this.hotbarEl.querySelectorAll('.hotbar-slot').forEach(el => {
-      el.addEventListener('click', () => {
-        this.player.selectSlot(parseInt(el.dataset.slot));
+    this.statsEl.appendChild(heartsDiv);
+
+    const hungerDiv = document.createElement('div');
+    hungerDiv.className = 'hunger-icons';
+    this._hungerEls = [];
+    for (let i = 0; i < 10; i++) {
+      const span = document.createElement('span');
+      span.className = 'hunger-icon';
+      span.textContent = '\uD83C\uDF57';
+      hungerDiv.appendChild(span);
+      this._hungerEls.push(span);
+    }
+    this.statsEl.appendChild(hungerDiv);
+
+    this._airDiv = document.createElement('div');
+    this._airDiv.className = 'air-icons';
+    this._airDiv.style.display = 'none';
+    this._airEls = [];
+    for (let i = 0; i < 10; i++) {
+      const span = document.createElement('span');
+      span.className = 'air-icon';
+      span.textContent = '\u25CB';
+      this._airDiv.appendChild(span);
+      this._airEls.push(span);
+    }
+    this.statsEl.appendChild(this._airDiv);
+  }
+
+  _initInfoDOM() {
+    this._infoRows = {};
+    const labels = ['维度', '坐标', '群系', '时间', '实体', 'FPS', '区块'];
+    for (const label of labels) {
+      const row = document.createElement('div');
+      row.className = 'info-row';
+      const lbl = document.createElement('span');
+      lbl.className = 'info-label';
+      lbl.textContent = label;
+      const val = document.createElement('span');
+      row.appendChild(lbl);
+      row.appendChild(document.createTextNode(' '));
+      row.appendChild(val);
+      this.infoEl.appendChild(row);
+      this._infoRows[label] = val;
+    }
+  }
+
+  _initHotbarDOM() {
+    this._hotbarSlotEls = [];
+    for (let i = 0; i < 9; i++) {
+      const slot = document.createElement('div');
+      slot.className = 'hotbar-slot';
+      slot.dataset.slot = i;
+      slot.addEventListener('click', () => {
+        this.player.selectSlot(i);
         this._updateHotbar();
       });
-    });
+      const key = document.createElement('span');
+      key.className = 'slot-key';
+      key.textContent = i + 1;
+      slot.appendChild(key);
+      this.hotbarEl.appendChild(slot);
+      this._hotbarSlotEls.push({ el: slot, icon: null, count: null, key, blockId: -1 });
+    }
+  }
+
+  _updateHotbar() {
+    for (let i = 0; i < 9; i++) {
+      const slot = this.player.inventory[i];
+      const info = this._hotbarSlotEls[i];
+      const isSelected = i === this.player.selectedSlot;
+      const bid = slot ? slot.id : -1;
+      info.el.className = 'hotbar-slot' + (isSelected ? ' selected' : '');
+
+      if (bid !== info.blockId) {
+        info.blockId = bid;
+        if (info.icon) { info.icon.remove(); info.icon = null; }
+        if (slot) {
+          const iconDiv = document.createElement('div');
+          iconDiv.className = 'block-icon-3d';
+          iconDiv.style.backgroundImage = `url(${getBlockIconURL(slot.id)})`;
+          info.el.insertBefore(iconDiv, info.key);
+          info.icon = iconDiv;
+        }
+      }
+
+      if (slot) {
+        if (!info.count) {
+          const countSpan = document.createElement('span');
+          countSpan.className = 'slot-count';
+          info.el.insertBefore(countSpan, info.key);
+          info.count = countSpan;
+        }
+        info.count.textContent = slot.count;
+        info.count.style.display = '';
+      } else if (info.count) {
+        info.count.style.display = 'none';
+      }
+    }
   }
 
   _slotHtml(i, extraClass) {
@@ -551,55 +669,43 @@ export class Game {
   _getBlockIcon(blockId) {
     const b = BLOCKS[blockId];
     if (!b) return '';
-    const iconCanvas = bakeBlockIcon(blockId);
-    const url = iconCanvas.toDataURL();
+    const url = getBlockIconURL(blockId);
     return `<div class="block-icon-3d" style="background-image:url(${url})"></div>`;
   }
 
   _updateStats() {
     const hearts = Math.ceil(this.player.health / 2);
+    for (let i = 0; i < 10; i++) {
+      this._heartEls[i].className = 'heart' + (i < hearts ? ' full' : '');
+    }
     const hunger = Math.ceil(this.player.hunger / 2);
-    let html = '<div class="hearts">';
     for (let i = 0; i < 10; i++) {
-      html += `<span class="heart${i < hearts ? ' full' : ''}">♥</span>`;
+      this._hungerEls[i].className = 'hunger-icon' + (i < hunger ? ' full' : '');
     }
-    html += '</div><div class="hunger-icons">';
-    for (let i = 0; i < 10; i++) {
-      html += `<span class="hunger-icon${i < hunger ? ' full' : ''}">🍗</span>`;
-    }
-    html += '</div>';
     if (this.player.air < this.player.maxAir) {
       const bubbles = Math.ceil(this.player.air / 30);
-      html += '<div class="air-icons">';
+      this._airDiv.style.display = '';
       for (let i = 0; i < 10; i++) {
-        html += `<span class="air-icon${i < bubbles ? ' full' : ''}">○</span>`;
+        this._airEls[i].className = 'air-icon' + (i < bubbles ? ' full' : '');
       }
-      html += '</div>';
+    } else {
+      this._airDiv.style.display = 'none';
     }
-    this.statsEl.innerHTML = html;
   }
 
   _updateInfo() {
-    const x = this.player.position.x.toFixed(1);
-    const y = this.player.position.y.toFixed(1);
-    const z = this.player.position.z.toFixed(1);
+    this._infoRows['维度'].textContent = C.DIM_NAMES[this.currentDim];
+    this._infoRows['坐标'].textContent =
+      this.player.position.x.toFixed(1) + ', ' +
+      this.player.position.y.toFixed(1) + ', ' +
+      this.player.position.z.toFixed(1);
     const biomeId = this.world.getBiomeAt(Math.floor(this.player.position.x), Math.floor(this.player.position.z));
-    const biomeName = C.BIOME_NAMES[biomeId] || '未知';
-    const dimName = C.DIM_NAMES[this.currentDim];
+    this._infoRows['群系'].textContent = C.BIOME_NAMES[biomeId] || '未知';
     const time = Math.floor(this.world.time % 1000) / 1000;
-    const timeStr = time < 0.25 || time > 0.75 ? '夜晚' : '白天';
-    const fps = this._fps || 0;
-    const entityCount = this.world.entityList.length;
-
-    this.infoEl.innerHTML = `
-      <div class="info-row"><span class="info-label">维度</span> ${dimName}</div>
-      <div class="info-row"><span class="info-label">坐标</span> ${x}, ${y}, ${z}</div>
-      <div class="info-row"><span class="info-label">群系</span> ${biomeName}</div>
-      <div class="info-row"><span class="info-label">时间</span> ${timeStr}</div>
-      <div class="info-row"><span class="info-label">实体</span> ${entityCount}</div>
-      <div class="info-row"><span class="info-label">FPS</span> ${fps}</div>
-      <div class="info-row"><span class="info-label">区块</span> ${this.world.chunks.size}</div>
-    `;
+    this._infoRows['时间'].textContent = time < 0.25 || time > 0.75 ? '夜晚' : '白天';
+    this._infoRows['实体'].textContent = this.world.entityList.length;
+    this._infoRows['FPS'].textContent = this._fps || 0;
+    this._infoRows['区块'].textContent = this.world.chunks.size;
   }
 
   _updateBlockHighlight() {
@@ -668,7 +774,6 @@ export class Game {
     if (!this.running) return;
     requestAnimationFrame(() => this._loop());
 
-    const _frameStart = performance.now();
     const now = performance.now();
     let dt = (now - this.lastTime) / 1000;
     this.lastTime = now;
@@ -747,9 +852,6 @@ export class Game {
 
     // 渲染
     this.renderer.render(this.scene, this.camera);
-
-    const _frameMs = performance.now() - _frameStart;
-    if (_frameMs > 20) console.warn(`[帧耗时] ${_frameMs.toFixed(1)}ms (dt=${(dt*1000).toFixed(0)}ms)`);
   }
 
   stop() {

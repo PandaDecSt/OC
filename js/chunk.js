@@ -219,10 +219,10 @@ export class Chunk {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(data.uv, 2));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(data.col, 3));
     geo.setIndex(data.idx);
+    geo.computeBoundingBox();
     const mesh = new THREE.Mesh(geo, material);
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    mesh.frustumCulled = false;
     return mesh;  }
 
   _clearMeshes() {

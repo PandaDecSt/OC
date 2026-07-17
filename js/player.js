@@ -86,6 +86,86 @@ export class Player {
     texture.colorSpace = THREE.SRGBColorSpace;
 
     const rows = ATLAS_ROWS();
+    const faceTexIdx = [
+      getFaceTex(blockId, 4),
+      getFaceTex(blockId, 5),
+      getFaceTex(blockId, 2),
+      getFaceTex(blockId, 3),
+      getFaceTex(blockId, 0),
+      getFaceTex(blockId, 1),
+    ];
+    const shades = [0.6, 0.6, 1.0, 0.5, 0.8, 0.8];
+    const materials = [];
+    for (let i = 0; i < 6; i++) {
+      const ti = faceTexIdx[i];
+      const col = ti % ATLAS_COLS;
+      const row = Math.floor(ti / ATLAS_COLS);
+      const u0 = col / ATLAS_COLS;
+      const v0 = row / rows;
+      const du = 1 / ATLAS_COLS;
+      const dv = 1 / rows;
+      const s = shades[i];
+      const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(s, s, s) });
+      mat.map = texture.clone();
+      mat.map.repeat.set(du, dv);
+      mat.map.offset.set(u0, v0);
+      mat.map.magFilter = THREE.NearestFilter;
+      mat.map.minFilter = THREE.NearestFilter;
+      mat.map.flipY = false;
+      mat.map.needsUpdate = true;
+      materials.push(mat);
+    }
+
+    const geo = new THREE.BoxGeometry(0.35, 0.35, 0.35);
+    const mesh = new THREE.Mesh(geo, materials);
+    mesh.position.set(0, 0.2, -0.1);
+    mesh.rotation.set(0.3, 0.5, 0);
+    return mesh;
+  }
+
+  _updateHeldItem() {
+    const slot = this.inventory[this.selectedSlot];
+    const blockId = slot ? slot.id : -1;
+    if (blockId === this._heldBlockId) return;
+    this._heldBlockId = blockId;
+    if (this._heldMesh) {
+      this.handGroup.remove(this._heldMesh);
+      this._heldMesh.visible = false;
+      if (!this._heldBlockCache) this._heldBlockCache = new Map();
+      this._heldBlockCache.set(this._heldBlockId, this._heldMesh);
+      this._heldMesh = null;
+    }
+    if (blockId >= 0) {
+      if (this._heldBlockCache && this._heldBlockCache.has(blockId)) {
+        this._heldMesh = this._heldBlockCache.get(blockId);
+      } else {
+        this._heldMesh = this._createHeldBlock(blockId);
+        if (this._heldMesh) {
+          if (!this._heldBlockCache) this._heldBlockCache = new Map();
+          this._heldBlockCache.set(blockId, this._heldMesh);
+        }
+      }
+      if (this._heldMesh) {
+        this._heldMesh.visible = true;
+        this.handGroup.add(this._heldMesh);
+      }
+      this._armMesh.visible = false;
+    } else {
+      this._armMesh.visible = true;
+    }
+  }
+
+  _createHeldBlock(blockId) {
+    const b = BLOCKS[blockId];
+    if (!b) return null;
+    const atlasCanvas = getAtlasCanvas();
+    const texture = new THREE.CanvasTexture(atlasCanvas);
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.flipY = false;
+    texture.colorSpace = THREE.SRGBColorSpace;
+
+    const rows = ATLAS_ROWS();
     const materials = [];
     const faceTexIdx = [
       getFaceTex(blockId, 4),

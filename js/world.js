@@ -31,6 +31,9 @@ export class World {
     this.pendingChunks = [];
     this._pendingSet = new Set();
     this.maxLoadsPerFrame = 2;
+    this._pendingUnloads = new Map(); // key -> timestamp
+    this._UNLOAD_DELAY = 5.0; // seconds before actual unload
+    this.maxUnloadsPerFrame = 2;
     this.time = 0;
     this._storageCache = new Map();
     this._initMaterials();
@@ -195,6 +198,38 @@ export class World {
     }
   }
 
+  debugChunkStatus(pcx, pcz) {
+    const RD = C.RENDER_DISTANCE;
+    const info = {
+      playerChunk: [pcx, pcz],
+      totalChunks: this.chunks.size,
+      pendingCount: this.pendingChunks.length,
+      pendingUnloadCount: this._pendingUnloads.size,
+      chunks: [],
+    };
+    for (const [k, chunk] of this.chunks) {
+      const dx = chunk.cx - pcx;
+      const dz = chunk.cz - pcz;
+      const d2 = dx * dx + dz * dz;
+      info.chunks.push({
+        key: k,
+        cx: chunk.cx, cz: chunk.cz,
+        dx, dz, d2,
+        generated: chunk.generated,
+        dirty: chunk.dirty,
+        modified: chunk.modified,
+        hasMesh: !!(chunk.meshOpaque || chunk.meshTransparent || chunk.meshCross),
+        opaqueVerts: chunk.meshOpaque ? chunk.meshOpaque.geometry.attributes.position.count : 0,
+        transVerts: chunk.meshTransparent ? chunk.meshTransparent.geometry.attributes.position.count : 0,
+        crossVerts: chunk.meshCross ? chunk.meshCross.geometry.attributes.position.count : 0,
+        groupVisible: chunk.group.visible,
+        groupPos: [chunk.group.position.x, chunk.group.position.y, chunk.group.position.z],
+      });
+    }
+    info.chunks.sort((a, b) => a.d2 - b.d2);
+    return info;
+  }
+
   update(playerX, playerZ) {
     const pcx = Math.floor(playerX / C.CHUNK_SIZE);
     const pcz = Math.floor(playerZ / C.CHUNK_SIZE);
@@ -237,15 +272,31 @@ export class World {
       }
     }
 
-    // 卸载远区块
+    // 标记远区块为待卸载
     const ul = RD + 2;
-    const unloadChunks = [];
     for (const [k, chunk] of this.chunks) {
       if (Math.abs(chunk.cx - pcx) > ul || Math.abs(chunk.cz - pcz) > ul) {
-        unloadChunks.push({ k, chunk });
+        if (!this._pendingUnloads.has(k)) {
+          this._pendingUnloads.set(k, this.time);
+        }
+      } else {
+        // 回到范围内，取消待卸载
+        this._pendingUnloads.delete(k);
       }
     }
-    for (const { k, chunk } of unloadChunks) {
+
+    // 处理延迟卸载 (分批)
+    let unloadCount = 0;
+    for (const [k, markTime] of this._pendingUnloads) {
+      if (unloadCount >= this.maxUnloadsPerFrame) break;
+      if (this.time - markTime < this._UNLOAD_DELAY) continue;
+      const chunk = this.chunks.get(k);
+      if (!chunk) { this._pendingUnloads.delete(k); continue; }
+      // 不在卸载范围内了（可能被取消后又被标记）
+      if (Math.abs(chunk.cx - pcx) <= ul && Math.abs(chunk.cz - pcz) <= ul) {
+        this._pendingUnloads.delete(k);
+        continue;
+      }
       const ecx = chunk.cx, ecz = chunk.cz;
       const toRemove = this.entityList.filter(e => {
         if (e.aiType === 'projectile') return false;
@@ -266,6 +317,8 @@ export class World {
       this.scene.remove(chunk.group);
       chunk.dispose();
       this.chunks.delete(k);
+      this._pendingUnloads.delete(k);
+      unloadCount++;
     }
 
     // 清理过期的待加载列表
@@ -395,6 +448,7 @@ export class World {
     this.entityList = [];
     this.pendingChunks = [];
     this._pendingSet.clear();
+    this._pendingUnloads.clear();
     this._storageCache.clear();
   }
 }

@@ -666,14 +666,13 @@ export function bakeBlockIcon(blockId) {
   const imgData = c.createImageData(ICON_SIZE, ICON_SIZE);
 
   const S = ICON_SIZE;
-  const hw = S * 0.46;
-  const hh = S * 0.23;
-  const topY = S * 0.08;
-  const midY = topY + hh;
-  const botY = midY + hh;
-  const leftX = S * 0.5 - hw;
-  const rightX = S * 0.5 + hw;
-  const centerX = S * 0.5;
+  const topY = 4;
+  const midY = 12;
+  const botY = 20;
+  const leftX = 4;
+  const rightX = S - 4;
+  const centerX = S / 2;
+  const depth = 8;
 
   const topFace = [
     [centerX, topY],
@@ -684,14 +683,14 @@ export function bakeBlockIcon(blockId) {
   const leftFace = [
     [leftX, midY],
     [centerX, botY],
-    [centerX, S - 2],
-    [leftX - (rightX - centerX), S - 2 - (botY - midY)],
+    [centerX, botY + depth],
+    [leftX, midY + depth],
   ];
   const rightFace = [
     [centerX, botY],
     [rightX, midY],
-    [rightX + (centerX - leftX), S - 2 - (botY - midY)],
-    [centerX, S - 2],
+    [rightX, midY + depth],
+    [centerX, botY + depth],
   ];
 
   _drawIsoFace(imgData, leftFace, b.side, 0.6, 0.6, 0.6);
@@ -703,7 +702,12 @@ export function bakeBlockIcon(blockId) {
   return canvas;
 }
 
+const _iconURLCache = new Map();
+
 export function getBlockIconURL(blockId) {
+  if (_iconURLCache.has(blockId)) return _iconURLCache.get(blockId);
   const c = bakeBlockIcon(blockId);
-  return c.toDataURL();
+  const url = c.toDataURL();
+  _iconURLCache.set(blockId, url);
+  return url;
 }
