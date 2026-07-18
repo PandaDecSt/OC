@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import * as C from './config.js';
 import { Noise } from './noise.js';
 import { Chunk } from './chunk.js';
-import { BLOCKS, getAtlasCanvas, ATLAS_COLS, TEX_COUNT } from './blocks.js';
+import { BLOCKS, getAtlasCanvas, getFaceTex, ATLAS_COLS, TEX_COUNT } from './blocks.js';
 import { getBiomeAt, getHeightAt, generateTerrain, generateFeatures, flushPendingTreeBlocks, WATER_LEVEL } from './biomes.js';
 import { generateStructures } from './structures.js';
 import { spawnEntitiesForChunk, createEntity } from './entities.js';
@@ -41,7 +41,86 @@ export class World {
     this._playerDirZ = 0;
     this.time = 0;
     this._storageCache = new Map();
+    this._pendingMeshes = new Map();
+    this._meshId = 0;
     this._initMaterials();
+    this._initWorker();
+  }
+
+  _initWorker() {
+    this._worker = new Worker(new URL('./chunk-worker.js', import.meta.url));
+    this._worker.onmessage = (e) => {
+      const msg = e.data;
+      if (msg.type === 'result') {
+        const resolve = this._pendingMeshes.get(msg.id);
+        if (resolve) {
+          this._pendingMeshes.delete(msg.id);
+          resolve(msg);
+        }
+      }
+    };
+
+    const faceTexLUT = new Uint8Array(BLOCKS.length * 6);
+    const flagsLUT = new Uint8Array(BLOCKS.length);
+    for (let i = 0; i < BLOCKS.length; i++) {
+      const b = BLOCKS[i];
+      if (!b) continue;
+      let flags = 0;
+      if (b.opaque) flags |= 1;
+      if (b.liquid) flags |= 2;
+      if (b.cross) flags |= 4;
+      if (b.transparent) flags |= 8;
+      flagsLUT[i] = flags;
+      for (let f = 0; f < 6; f++) {
+        faceTexLUT[i * 6 + f] = getFaceTex(i, f);
+      }
+    }
+
+    this._worker.postMessage({
+      type: 'init',
+      chunkSize: C.CHUNK_SIZE,
+      chunkHeight: C.CHUNK_HEIGHT,
+      faceTexLUT: faceTexLUT.buffer,
+      flagsLUT: flagsLUT.buffer,
+    }, [faceTexLUT.buffer, flagsLUT.buffer]);
+  }
+
+  _getBorderData(chunk, side) {
+    const CS = C.CHUNK_SIZE, CH = C.CHUNK_HEIGHT;
+    const nb = this.getChunk(chunk.cx + side[0], chunk.cz + side[1]);
+    if (!nb || !nb.generated) return null;
+    const border = new Uint8Array(CS * CH);
+    if (side[0] === -1) {
+      for (let z = 0; z < CS; z++) for (let y = 0; y < CH; y++) border[z * CH + y] = nb.data[CS - 1 + z * CS + y * CS * CS];
+    } else if (side[0] === 1) {
+      for (let z = 0; z < CS; z++) for (let y = 0; y < CH; y++) border[z * CH + y] = nb.data[z * CS + y * CS * CS];
+    } else if (side[1] === -1) {
+      for (let x = 0; x < CS; x++) for (let y = 0; y < CH; y++) border[x * CH + y] = nb.data[x + (CS - 1) * CS + y * CS * CS];
+    } else if (side[1] === 1) {
+      for (let x = 0; x < CS; x++) for (let y = 0; y < CH; y++) border[x * CH + y] = nb.data[x + y * CS * CS];
+    }
+    return border.buffer;
+  }
+
+  _requestMeshBuild(chunk) {
+    const id = this._meshId++;
+    const borders = {
+      nx: this._getBorderData(chunk, [-1, 0]),
+      px: this._getBorderData(chunk, [1, 0]),
+      nz: this._getBorderData(chunk, [0, -1]),
+      pz: this._getBorderData(chunk, [0, 1]),
+    };
+    const dataCopy = chunk.data.buffer.slice(0);
+
+    return new Promise((resolve) => {
+      this._pendingMeshes.set(id, resolve);
+      this._worker.postMessage({
+        type: 'build',
+        id,
+        data: dataCopy,
+        borders,
+      }, [dataCopy, borders.nx, borders.px, borders.nz, borders.pz].filter(Boolean));
+    });
   }
 
   _initMaterials() {
@@ -272,7 +351,22 @@ export class World {
 
   _remesh(chunk) {
     if (!chunk.dirty) return;
-    chunk.buildMesh(this.material, this.transMaterial, this.glassMaterial, this.crossMaterial);
+    if (chunk._meshPending) {
+      chunk.dirty = true;
+      return;
+    }
+    chunk.dirty = false;
+    chunk._meshPending = true;
+
+    this._requestMeshBuild(chunk).then((result) => {
+      if (!chunk.group) return;
+      chunk._meshPending = false;
+      if (chunk.dirty) {
+        this._remesh(chunk);
+        return;
+      }
+      chunk._applyWorkerMesh(result, this.material, this.transMaterial, this.glassMaterial, this.crossMaterial);
+    });
   }
 
   debugChunkStatus(pcx, pcz) {

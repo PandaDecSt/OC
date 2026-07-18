@@ -1,47 +1,13 @@
-let CS, CH, ATLAS_COLS, ATLAS_ROWS;
+let CS, CH;
 let faceTexLUT;
 let flagsLUT;
 const AIR = 0;
 const BEDROCK = 11;
 
-const FACE_CORNERS = [
-  (s, u0, v0, w, h) => [
-    [s + 1, v0, u0 + w, 0, 0],
-    [s + 1, v0, u0, w, 0],
-    [s + 1, v0 + h, u0, w, h],
-    [s + 1, v0 + h, u0 + w, 0, h],
-  ],
-  (s, u0, v0, w, h) => [
-    [s, v0, u0, 0, 0],
-    [s, v0, u0 + w, w, 0],
-    [s, v0 + h, u0 + w, w, h],
-    [s, v0 + h, u0, 0, h],
-  ],
-  (s, u0, v0, w, h) => [
-    [u0, s + 1, v0 + h, 0, 0],
-    [u0 + w, s + 1, v0 + h, w, 0],
-    [u0 + w, s + 1, v0, w, h],
-    [u0, s + 1, v0, 0, h],
-  ],
-  (s, u0, v0, w, h) => [
-    [u0, s, v0, 0, 0],
-    [u0 + w, s, v0, w, 0],
-    [u0 + w, s, v0 + h, w, h],
-    [u0, s, v0 + h, 0, h],
-  ],
-  (s, u0, v0, w, h) => [
-    [u0, v0, s + 1, 0, 0],
-    [u0 + w, v0, s + 1, w, 0],
-    [u0 + w, v0 + h, s + 1, w, h],
-    [u0, v0 + h, s + 1, 0, h],
-  ],
-  (s, u0, v0, w, h) => [
-    [u0 + w, v0, s, 0, 0],
-    [u0, v0, s, w, 0],
-    [u0, v0 + h, s, w, h],
-    [u0 + w, v0 + h, s, 0, h],
-  ],
-];
+const FLAG_OPAQUE = 1;
+const FLAG_LIQUID = 2;
+const FLAG_CROSS = 4;
+const FLAG_TRANSPARENT = 8;
 
 const FACES = [
   { dir: [1, 0, 0], shade: 0.6 },
@@ -52,25 +18,60 @@ const FACES = [
   { dir: [0, 0, -1], shade: 0.8 },
 ];
 
-function isOpaque(id) {
-  return id < flagsLUT.length && (flagsLUT[id] & 1) !== 0;
-}
-function isLiquid(id) {
-  return id < flagsLUT.length && (flagsLUT[id] & 2) !== 0;
-}
-function isCross(id) {
-  return id < flagsLUT.length && (flagsLUT[id] & 4) !== 0;
-}
+const FACE_CORNERS = [
+  (d, u0, v0, w, h) => [
+    [d + 1, v0, u0 + w, 0, 0],
+    [d + 1, v0, u0, w, 0],
+    [d + 1, v0 + h, u0, w, h],
+    [d + 1, v0 + h, u0 + w, 0, h],
+  ],
+  (d, u0, v0, w, h) => [
+    [d, v0, u0, 0, 0],
+    [d, v0, u0 + w, w, 0],
+    [d, v0 + h, u0 + w, w, h],
+    [d, v0 + h, u0, 0, h],
+  ],
+  (d, u0, v0, w, h) => [
+    [u0, d + 1, v0 + h, 0, 0],
+    [u0 + w, d + 1, v0 + h, w, 0],
+    [u0 + w, d + 1, v0, w, h],
+    [u0, d + 1, v0, 0, h],
+  ],
+  (d, u0, v0, w, h) => [
+    [u0, d, v0, 0, 0],
+    [u0 + w, d, v0, w, 0],
+    [u0 + w, d, v0 + h, w, h],
+    [u0, d, v0 + h, 0, h],
+  ],
+  (d, u0, v0, w, h) => [
+    [u0, v0, d + 1, 0, 0],
+    [u0 + w, v0, d + 1, w, 0],
+    [u0 + w, v0 + h, d + 1, w, h],
+    [u0, v0 + h, d + 1, 0, h],
+  ],
+  (d, u0, v0, w, h) => [
+    [u0 + w, v0, d, 0, 0],
+    [u0, v0, d, w, 0],
+    [u0, v0 + h, d, w, h],
+    [u0 + w, v0 + h, d, 0, h],
+  ],
+];
+
+function isOpaque(id) { return id < flagsLUT.length && (flagsLUT[id] & FLAG_OPAQUE) !== 0; }
+function isLiquid(id) { return id < flagsLUT.length && (flagsLUT[id] & FLAG_LIQUID) !== 0; }
+function isCross(id) { return id < flagsLUT.length && (flagsLUT[id] & FLAG_CROSS) !== 0; }
+function isTransparent(id) { return id < flagsLUT.length && (flagsLUT[id] & FLAG_TRANSPARENT) !== 0; }
 function getFaceTex(blockId, face) {
   const idx = blockId * 6 + face;
   return idx < faceTexLUT.length ? faceTexLUT[idx] : 0;
 }
 
+function idx(lx, ly, lz) { return lx + lz * CS + ly * CS * CS; }
+
 function buildMesh(data, borders) {
   const op = { pos: [], norm: [], uv: [], col: [], idx: [], texIdx: [] };
   const tr = { pos: [], norm: [], uv: [], col: [], idx: [], texIdx: [] };
-
-  function idx(lx, ly, lz) { return lx + lz * CS + ly * CS * CS; }
+  const gl = { pos: [], norm: [], uv: [], col: [], idx: [], texIdx: [] };
 
   function getBlock(lx, ly, lz) {
     if (ly < 0) return BEDROCK;
@@ -83,32 +84,43 @@ function buildMesh(data, borders) {
     return AIR;
   }
 
-  const maxMask = CS * CH;
-  const opMask = new Int16Array(maxMask);
-  const trMask = new Int16Array(maxMask);
-  const visited = new Uint8Array(maxMask);
+  function addQuad(target, faceIdx, d, u0, v0, w, h, texIdx) {
+    const face = FACES[faceIdx];
+    const [dx, dy, dz] = face.dir;
+    const s = face.shade;
+    const base = target.pos.length / 3;
+    const corners = FACE_CORNERS[faceIdx](d, u0, v0, w, h);
+    for (const [cx, cy, cz, lu, lv] of corners) {
+      target.pos.push(cx, cy, cz);
+      target.norm.push(dx, dy, dz);
+      target.uv.push(lu, lv);
+      target.col.push(s, s, s);
+      target.texIdx.push(texIdx);
+    }
+    target.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
 
   for (let f = 0; f < 6; f++) {
     const face = FACES[f];
     const [dx, dy, dz] = face.dir;
 
-    let sliceAxis, sliceSize, uSize, vSize;
-    if (dx !== 0) { sliceAxis = 0; sliceSize = CS; uSize = CS; vSize = CH; }
-    else if (dy !== 0) { sliceAxis = 1; sliceSize = CH; uSize = CS; vSize = CS; }
-    else { sliceAxis = 2; sliceSize = CS; uSize = CS; vSize = CH; }
+    let mainAxis, uAxis, vAxis, mainSize, uSize, vSize;
+    if (dx !== 0) { mainAxis = 0; uAxis = 2; vAxis = 1; mainSize = CS; uSize = CS; vSize = CH; }
+    else if (dy !== 0) { mainAxis = 1; uAxis = 0; vAxis = 2; mainSize = CH; uSize = CS; vSize = CS; }
+    else { mainAxis = 2; uAxis = 0; vAxis = 1; mainSize = CS; uSize = CS; vSize = CH; }
 
-    const maskLen = uSize * vSize;
+    const mask = new Int16Array(uSize * vSize);
 
-    for (let s = 0; s < sliceSize; s++) {
-      opMask.fill(0, 0, maskLen);
-      trMask.fill(0, 0, maskLen);
+    for (let d = 0; d < mainSize; d++) {
+      mask.fill(0);
 
       for (let v = 0; v < vSize; v++) {
         for (let u = 0; u < uSize; u++) {
-          let x, y, z;
-          if (sliceAxis === 0) { x = s; y = v; z = u; }
-          else if (sliceAxis === 1) { x = u; y = s; z = v; }
-          else { x = u; y = v; z = s; }
+          const pos = [0, 0, 0];
+          pos[mainAxis] = d;
+          pos[uAxis] = u;
+          pos[vAxis] = v;
+          const [x, y, z] = pos;
 
           const id = data[idx(x, y, z)];
           if (id === AIR) continue;
@@ -124,67 +136,51 @@ function buildMesh(data, borders) {
           if (!render) continue;
 
           const texIdx = getFaceTex(id, f);
-          const mask = isLiquid(id) ? trMask : opMask;
-          mask[u + v * uSize] = texIdx + 1;
+          let maskVal = texIdx + 1;
+          if (isTransparent(id)) maskVal += 10000;
+          else if (!isOpaque(id)) maskVal = -maskVal;
+          mask[v * uSize + u] = maskVal;
         }
       }
 
-      greedyMerge(opMask, uSize, vSize, s, f, face, op, visited);
-      greedyMerge(trMask, uSize, vSize, s, f, face, tr, visited);
-    }
-  }
+      for (let v = 0; v < vSize;) {
+        let u = 0;
+        while (u < uSize) {
+          const val = mask[v * uSize + u];
+          if (val === 0) { u++; continue; }
 
-  return { op, tr };
-}
+          let w = 1;
+          while (u + w < uSize && mask[v * uSize + u + w] === val) w++;
 
-function greedyMerge(mask, uSize, vSize, slice, faceIdx, face, target, visited) {
-  const total = uSize * vSize;
-  visited.fill(0, 0, total);
+          let h = 1;
+          while (v + h < vSize) {
+            let ok = true;
+            for (let k = 0; k < w; k++) {
+              if (mask[(v + h) * uSize + u + k] !== val) { ok = false; break; }
+            }
+            if (!ok) break;
+            h++;
+          }
 
-  for (let v = 0; v < vSize; v++) {
-    for (let u = 0; u < uSize; u++) {
-      const i = u + v * uSize;
-      if (visited[i] || mask[i] === 0) continue;
-      const val = mask[i];
+          for (let dv = 0; dv < h; dv++) {
+            for (let du = 0; du < w; du++) {
+              mask[(v + dv) * uSize + u + du] = 0;
+            }
+          }
 
-      let w = 1;
-      while (u + w < uSize && mask[(u + w) + v * uSize] === val && !visited[(u + w) + v * uSize]) w++;
-
-      let h = 1;
-      for (;;) {
-        if (v + h >= vSize) break;
-        let ok = true;
-        for (let j = 0; j < w; j++) {
-          const ni = (u + j) + (v + h) * uSize;
-          if (mask[ni] !== val || visited[ni]) { ok = false; break; }
+          const isNeg = val < 0;
+          const isGlass = val > 10000;
+          const texIdx = Math.abs(isGlass ? val - 10000 : val) - 1;
+          const target = isGlass ? gl : (isNeg ? tr : op);
+          addQuad(target, f, d, u, v, w, h, texIdx);
+          u += w;
         }
-        if (!ok) break;
-        h++;
+        v++;
       }
-
-      for (let dv = 0; dv < h; dv++)
-        for (let du = 0; du < w; du++)
-          visited[(u + du) + (v + dv) * uSize] = 1;
-
-      addQuad(target, u, v, w, h, slice, faceIdx, face, val - 1);
     }
   }
-}
 
-function addQuad(target, u0, v0, w, h, slice, faceIdx, face, texIdx) {
-  const s = face.shade;
-  const base = target.pos.length / 3;
-  const dir = face.dir;
-  const corners = FACE_CORNERS[faceIdx](slice, u0, v0, w, h);
-
-  for (const [cx, cy, cz, lu, lv] of corners) {
-    target.pos.push(cx, cy, cz);
-    target.norm.push(dir[0], dir[1], dir[2]);
-    target.uv.push(lu, lv);
-    target.col.push(s, s, s);
-    target.texIdx.push(texIdx);
-  }
-  target.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  return { op, tr, gl };
 }
 
 function toTyped(data) {
@@ -205,8 +201,6 @@ self.onmessage = function(e) {
   if (msg.type === 'init') {
     CS = msg.chunkSize;
     CH = msg.chunkHeight;
-    ATLAS_COLS = msg.atlasCols;
-    ATLAS_ROWS = msg.atlasRows;
     faceTexLUT = new Uint8Array(msg.faceTexLUT);
     flagsLUT = new Uint8Array(msg.flagsLUT);
     return;
@@ -225,11 +219,13 @@ self.onmessage = function(e) {
     const result = buildMesh(chunkData, b);
     const op = toTyped(result.op);
     const tr = toTyped(result.tr);
+    const gl = toTyped(result.gl);
 
     const transferables = [];
     if (op) for (const k of ['pos', 'norm', 'uv', 'col', 'idx', 'texIdx']) transferables.push(op[k].buffer);
     if (tr) for (const k of ['pos', 'norm', 'uv', 'col', 'idx', 'texIdx']) transferables.push(tr[k].buffer);
+    if (gl) for (const k of ['pos', 'norm', 'uv', 'col', 'idx', 'texIdx']) transferables.push(gl[k].buffer);
 
-    self.postMessage({ type: 'result', id, op, tr }, transferables);
+    self.postMessage({ type: 'result', id, op, tr, gl }, transferables);
   }
 };

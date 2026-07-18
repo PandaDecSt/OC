@@ -25,8 +25,10 @@ export class Chunk {
     this.dirty = true;
     this.modified = false;
     this.generated = false;
+    this._meshPending = false;
     this.meshOpaque = null;
     this.meshTransparent = null;
+    this.meshGlass = null;
     this.meshCross = null;
     this.group = new THREE.Group();
     this.group.position.set(cx * C.CHUNK_SIZE, 0, cz * C.CHUNK_SIZE);
@@ -316,6 +318,51 @@ export class Chunk {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(data.col, 3));
     geo.setAttribute('aTexIdx', new THREE.Float32BufferAttribute(data.texIdx, 1));
     geo.setIndex(data.idx);
+    geo.computeBoundingBox();
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    return mesh;
+  }
+
+  _applyWorkerMesh(result, material, transMaterial, glassMaterial, crossMaterial) {
+    this._clearMeshes();
+
+    if (result.op) this.meshOpaque = this._createGreedyMeshFromWorker(result.op, material);
+    if (result.tr) this.meshTransparent = this._createGreedyMeshFromWorker(result.tr, transMaterial);
+    if (result.gl) this.meshGlass = this._createGreedyMeshFromWorker(result.gl, glassMaterial);
+
+    if (this.meshOpaque) this.group.add(this.meshOpaque);
+    if (this.meshTransparent) this.group.add(this.meshTransparent);
+    if (this.meshGlass) this.group.add(this.meshGlass);
+
+    const cr = { pos: [], norm: [], uv: [], col: [], idx: [] };
+    const CS = C.CHUNK_SIZE, CH = C.CHUNK_HEIGHT;
+    for (let y = 0; y < CH; y++) {
+      for (let z = 0; z < CS; z++) {
+        for (let x = 0; x < CS; x++) {
+          const id = this.data[this._idx(x, y, z)];
+          if (id === C.B.AIR) continue;
+          const blk = BLOCKS[id];
+          if (!blk || !blk.cross) continue;
+          this._addCross(cr, x, y, z, id);
+        }
+      }
+    }
+    if (cr.idx.length > 0) {
+      this.meshCross = this._createMesh(cr, crossMaterial);
+      this.group.add(this.meshCross);
+    }
+  }
+
+  _createGreedyMeshFromWorker(data, material) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(data.pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(data.norm, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2));
+    geo.setAttribute('color', new THREE.BufferAttribute(data.col, 3));
+    geo.setAttribute('aTexIdx', new THREE.BufferAttribute(data.texIdx, 1));
+    geo.setIndex(new THREE.BufferAttribute(data.idx, 1));
     geo.computeBoundingBox();
     const mesh = new THREE.Mesh(geo, material);
     mesh.castShadow = false;
