@@ -545,6 +545,7 @@ BLOCKS[C.B.HEAVEN_PORTAL] = blk('天堂传送门', T.heaven_portal, 0, 0, 0, 0, 
 
 // ---- 纹理图集生成 ----
 let _atlasCanvas = null;
+let _atlasCtx = null;
 let _atlasTexture = null;
 
 export function getAtlasCanvas() {
@@ -553,7 +554,7 @@ export function getAtlasCanvas() {
   const canvas = document.createElement('canvas');
   canvas.width = COLS * TS;
   canvas.height = rows * TS;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingEnabled = false;
   for (let i = 0; i < TEX_COUNT; i++) {
     const ox = (i % COLS) * TS;
@@ -561,7 +562,13 @@ export function getAtlasCanvas() {
     TEX_FUNCS[i](ctx, ox, oy);
   }
   _atlasCanvas = canvas;
+  _atlasCtx = ctx;
   return canvas;
+}
+
+function _getAtlasCtx() {
+  if (!_atlasCtx) getAtlasCanvas();
+  return _atlasCtx;
 }
 
 export function getFaceTex(blockId, face) {
@@ -589,8 +596,7 @@ const ICON_SIZE = 32;
 const _iconCache = new Map();
 
 function _sampleTex(texIdx, su, sv) {
-  const atlas = getAtlasCanvas();
-  const ctx = atlas.getContext('2d');
+  const ctx = _getAtlasCtx();
   const col = texIdx % COLS;
   const row = Math.floor(texIdx / COLS);
   const px0 = Math.floor(col * TS + su * TS);
