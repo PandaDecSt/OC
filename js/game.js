@@ -51,7 +51,41 @@ export class Game {
     this._autoSaveTimer = 0;
     this._storageReady = false;
 
+    window.locate = (name) => this._locateBiome(name);
+    window.tp = (name) => this._teleportBiome(name);
+  }
 
+  _locateBiome(name) {
+    const targetId = Object.entries(C.BIOME_NAMES).find(([id, n]) => n === name);
+    if (!targetId) {
+      console.log('未知群系，可用: ' + Object.values(C.BIOME_NAMES).join(', '));
+      return null;
+    }
+    const tid = parseInt(targetId[0]);
+    const px = Math.floor(this.player.position.x);
+    const pz = Math.floor(this.player.position.z);
+    for (let r = 16; r < 16000; r += 64) {
+      for (let a = 0; a < 360; a += 5) {
+        const rad = a * Math.PI / 180;
+        const sx = px + Math.floor(Math.cos(rad) * r);
+        const sz = pz + Math.floor(Math.sin(rad) * r);
+        const bid = this.world.getBiomeAt(sx, sz);
+        if (bid === tid) {
+          const h = this.world.getHeightAt(sx, sz);
+          console.log(`[locate] ${name} 在 (${sx}, ${sz}), 高度 ${h}, 距离 ${r}`);
+          return { x: sx, z: sz, h, dist: r };
+        }
+      }
+    }
+    console.log(`[locate] 16000格内未找到 ${name}`);
+    return null;
+  }
+
+  _teleportBiome(name) {
+    const loc = this._locateBiome(name);
+    if (!loc) return;
+    this.player.position.set(loc.x, Math.max(loc.h + 3, 34), loc.z);
+    console.log(`[tp] 已传送到 ${name} (${loc.x}, ${loc.z})`);
   }
 
   _initRenderer() {

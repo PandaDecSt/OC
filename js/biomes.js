@@ -1,153 +1,234 @@
-// ============================================================
-// OurCraft - 生物群系系统 (16种主世界群系 + 地形/植被生成)
-// ============================================================
 import * as C from './config.js';
 import { B } from './config.js';
 import { RNG } from './noise.js';
+import { BIOME_DEFS } from './biome_registry.js';
 
 const WATER_LEVEL = 32;
 
-// ---- 生物群系数据 ----
-// treeAttempts: 每区块树生成尝试次数 (对标原版 per-chunk 密度)
-// treeType: 树类型, 可为数组表示多种树混合
-export const BIOME_DATA = [
-  { // 0: 平原
-    name: '平原', surface: B.GRASS, sub: B.DIRT, underground: B.STONE,
-    baseH: 34, varH: 4, treeType: 'oak', treeAttempts: 1,
-    flowers: [B.FLOWER_RED, B.FLOWER_YELLOW], flowerChance: 0.06, grassChance: 0.08,
-  },
-  { // 1: 森林
-    name: '森林', surface: B.GRASS, sub: B.DIRT, underground: B.STONE,
-    baseH: 36, varH: 5, treeType: ['oak', 'birch'], treeAttempts: 12,
-    flowers: [B.FLOWER_RED, B.FLOWER_YELLOW], flowerChance: 0.03, grassChance: 0.05,
-  },
-  { // 2: 沙漠
-    name: '沙漠', surface: B.SAND, sub: B.SAND, underground: B.SANDSTONE,
-    baseH: 33, varH: 3, treeType: 'cactus', treeAttempts: 3,
-    flowers: [], flowerChance: 0, grassChance: 0,
-  },
-  { // 3: 针叶林
-    name: '针叶林', surface: B.GRASS, sub: B.DIRT, underground: B.STONE,
-    baseH: 37, varH: 6, treeType: 'spruce', treeAttempts: 10,
-    flowers: [], flowerChance: 0, grassChance: 0.04, canSnow: true,
-  },
-  { // 4: 苔原
-    name: '苔原', surface: B.SNOW_BLOCK, sub: B.DIRT, underground: B.STONE,
-    baseH: 34, varH: 4, treeType: 'spruce', treeAttempts: 1,
-    flowers: [], flowerChance: 0, grassChance: 0.01, canSnow: true,
-  },
-  { // 5: 丛林
-    name: '丛林', surface: B.GRASS, sub: B.DIRT, underground: B.STONE,
-    baseH: 38, varH: 7, treeType: ['jungle', 'jungle_bush'], treeAttempts: 20,
-    flowers: [B.FLOWER_RED], flowerChance: 0.02, grassChance: 0.1,
-  },
-  { // 6: 稀树草原
-    name: '稀树草原', surface: B.GRASS, sub: B.DIRT, underground: B.STONE,
-    baseH: 34, varH: 3, treeType: 'oak', treeAttempts: 1,
-    flowers: [B.FLOWER_YELLOW], flowerChance: 0.04, grassChance: 0.12, isDry: true,
-  },
-  { // 7: 沼泽
-    name: '沼泽', surface: B.GRASS, sub: B.MUD, underground: B.STONE,
-    baseH: 31, varH: 2, treeType: 'swamp_oak', treeAttempts: 4,
-    flowers: [], flowerChance: 0, grassChance: 0.08, isSwamp: true,
-  },
-  { // 8: 山脉
-    name: '山脉', surface: B.STONE, sub: B.STONE, underground: B.STONE,
-    baseH: 46, varH: 14, treeType: 'spruce', treeAttempts: 2,
-    flowers: [], flowerChance: 0, grassChance: 0.02, isMountain: true,
-  },
-  { // 9: 海洋
-    name: '海洋', surface: B.SAND, sub: B.SAND, underground: B.STONE,
-    baseH: 28, varH: 3, treeType: null, treeAttempts: 0,
-    flowers: [], flowerChance: 0, grassChance: 0, isOcean: true,
-  },
-  { // 10: 海滩
-    name: '海滩', surface: B.SAND, sub: B.SAND, underground: B.STONE,
-    baseH: 31, varH: 2, treeType: null, treeAttempts: 0,
-    flowers: [], flowerChance: 0, grassChance: 0,
-  },
-  { // 11: 蘑菇岛
-    name: '蘑菇岛', surface: B.MYCELIUM, sub: B.DIRT, underground: B.STONE,
-    baseH: 34, varH: 4, treeType: 'mushroom', treeAttempts: 4,
-    flowers: [], flowerChance: 0, grassChance: 0.03, isMushroom: true,
-  },
-  { // 12: 繁花森林
-    name: '繁花森林', surface: B.GRASS, sub: B.DIRT, underground: B.STONE,
-    baseH: 35, varH: 5, treeType: ['oak', 'birch'], treeAttempts: 6,
-    flowers: [B.FLOWER_RED, B.FLOWER_YELLOW], flowerChance: 0.15, grassChance: 0.05,
-  },
-  { // 13: 白桦林
-    name: '白桦林', surface: B.GRASS, sub: B.DIRT, underground: B.STONE,
-    baseH: 36, varH: 5, treeType: 'birch', treeAttempts: 10,
-    flowers: [B.FLOWER_YELLOW], flowerChance: 0.03, grassChance: 0.04,
-  },
-  { // 14: 黑森林
-    name: '黑森林', surface: B.PODZOL, sub: B.DIRT, underground: B.STONE,
-    baseH: 37, varH: 6, treeType: 'dark_oak', treeAttempts: 10,
-    flowers: [], flowerChance: 0, grassChance: 0.01, isDark: true,
-  },
-  { // 15: 樱花林
-    name: '樱花林', surface: B.GRASS, sub: B.DIRT, underground: B.STONE,
-    baseH: 35, varH: 4, treeType: 'cherry', treeAttempts: 8,
-    flowers: [B.FLOWER_RED], flowerChance: 0.05, grassChance: 0.04,
-  },
-];
-
-// ---- 生物群系选择 ----
-export function getBiomeAt(noise, x, z) {
-  const t = (noise.fbm2D(x * 0.002, z * 0.002, 3) + 1) / 2;
-  const m = (noise.fbm2D(x * 0.002 + 500, z * 0.002 + 500, 3) + 1) / 2;
-  const e = (noise.fbm2D(x * 0.0012, z * 0.0012, 4) + 1) / 2;
-  const vn = noise.noise2D(x * 0.004, z * 0.004);
-
-  if (e < 0.28) return C.BIOME.OCEAN;
-  if (e < 0.33) return C.BIOME.BEACH;
-  if (e > 0.78) return C.BIOME.MOUNTAINS;
-  // 蘑菇岛(罕见)
-  if (e > 0.55 && e < 0.62 && t > 0.45 && m > 0.65 && vn > 0.3) return C.BIOME.MUSHROOM;
-
-  if (t < 0.22) return m > 0.5 ? C.BIOME.TAIGA : C.BIOME.TUNDRA;
-  if (t > 0.72) {
-    if (m < 0.3) return C.BIOME.DESERT;
-    if (m > 0.65) return C.BIOME.JUNGLE;
-    return C.BIOME.SAVANNA;
-  }
-  if (m < 0.18) return C.BIOME.PLAINS;
-  if (m > 0.72) {
-    if (t > 0.55) return C.BIOME.JUNGLE;
-    if (m > 0.82) return C.BIOME.SWAMP;
-    return C.BIOME.FOREST;
-  }
-  if (vn > 0.45) return C.BIOME.FLOWER_FOREST;
-  if (vn > 0.2) return C.BIOME.BIRCH_FOREST;
-  if (vn < -0.45) return C.BIOME.DARK_FOREST;
-  if (vn < -0.2) return C.BIOME.CHERRY_GROVE;
-  return C.BIOME.FOREST;
+function smoothstep(t) {
+  t = Math.max(0, Math.min(1, t));
+  return t * t * (3 - 2 * t);
 }
 
-// ---- 地形高度 ----
-export function getHeightAt(biomeId, noise, x, z) {
-  const bd = BIOME_DATA[biomeId];
-  let h = bd.baseH + noise.fbm2D(x * 0.005, z * 0.005, 4) * bd.varH;
-  if (bd.isMountain) {
-    h += noise.ridged2D(x * 0.004, z * 0.004, 4) * 14;
+function coordHash(x, y, z) {
+  let h = (x * 374761393 + y * 668265263 + z * 1274126177) | 0;
+  h = ((h ^ (h >>> 13)) * 1274126177) | 0;
+  h = h ^ (h >>> 16);
+  return (h & 0x7fffffff) / 0x7fffffff;
+}
+
+export const BIOME_DATA = BIOME_DEFS;
+
+// ---- 气候噪声通道 ----
+function getClimate(noise, x, z) {
+  const continentalness = (noise.fbm2D(x * 0.001, z * 0.001, 3) + 1) / 2;
+  const erosion = (noise.fbm2D(x * 0.004 + 200, z * 0.004 + 200, 4) + 1) / 2;
+  const temperature = (noise.fbm2D(x * 0.002, z * 0.002, 3) + 1) / 2;
+  const moisture = (noise.fbm2D(x * 0.002 + 500, z * 0.002 + 500, 3) + 1) / 2;
+  const weirdness = noise.fbm2D(x * 0.003 + 400, z * 0.003 + 400, 3);
+  const pv = 1 - Math.abs(3 * Math.abs(weirdness) - 2);
+  return { continentalness, erosion, temperature, moisture, pv };
+}
+
+// ---- 气候距离选择 (数据驱动: 找最近气候中心) ----
+const DEPTH_CANDIDATES = { ocean: [], beach: [], lowland: [], highland: [], mountain: [] };
+for (let i = 0; i < BIOME_DEFS.length; i++) {
+  const d = BIOME_DEFS[i].depth;
+  if (DEPTH_CANDIDATES[d]) DEPTH_CANDIDATES[d].push(i);
+}
+
+function getDepthCategory(cont) {
+  if (cont < 0.25) return 'ocean';
+  if (cont < 0.30) return 'ocean';
+  if (cont < 0.38) return 'beach';
+  if (cont < 0.55) return 'lowland';
+  if (cont < 0.65) return 'highland';
+  return 'mountain';
+}
+
+const CLIMATE_WEIGHTS = {
+  ocean:    { cont: 1.0, temp: 3.0, moist: 1.0, pv: 0.2 },
+  beach:    { cont: 2.0, temp: 1.0, moist: 1.0, pv: 0.2 },
+  lowland:  { cont: 1.0, temp: 2.0, moist: 2.0, pv: 1.5 },
+  highland: { cont: 1.5, temp: 2.0, moist: 1.5, pv: 2.0 },
+  mountain: { cont: 1.0, temp: 1.5, moist: 1.0, pv: 3.0 },
+};
+
+export function getBiomeAt(noise, x, z) {
+  const climate = getClimate(noise, x, z);
+  const depth = getDepthCategory(climate.continentalness);
+  const candidates = DEPTH_CANDIDATES[depth];
+  const w = CLIMATE_WEIGHTS[depth];
+
+  let bestId = candidates[0];
+  let bestDist = Infinity;
+
+  for (const id of candidates) {
+    const bc = BIOME_DEFS[id].climate;
+    const dCont = (climate.continentalness - bc.cont) * w.cont;
+    const dTemp = (climate.temperature - bc.temp) * w.temp;
+    const dMoist = (climate.moisture - bc.moist) * w.moist;
+    const dPv = (climate.pv - bc.pv) * w.pv;
+    const dist = dCont * dCont + dTemp * dTemp + dMoist * dMoist + dPv * dPv;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestId = id;
+    }
   }
-  if (bd.isSwamp) {
+
+  return bestId;
+}
+
+// ---- 样条映射 ----
+function continentalnessOffset(c) {
+  if (c < 0.15) return -30;
+  if (c < 0.25) return -30 + (c - 0.15) / 0.10 * 16;
+  if (c < 0.35) return -14 + (c - 0.25) / 0.10 * 18;
+  if (c < 0.50) return 4 + (c - 0.35) / 0.15 * 10;
+  if (c < 0.70) return 14 + (c - 0.50) / 0.20 * 12;
+  return 26 + (c - 0.70) / 0.30 * 14;
+}
+
+function erosionFactor(e) {
+  if (e < 0.20) return 1.0;
+  if (e < 0.40) return 1.0 - (e - 0.20) / 0.20 * 0.15;
+  if (e < 0.70) return 0.85 - (e - 0.40) / 0.30 * 0.15;
+  return 0.70 - (e - 0.70) / 0.30 * 0.20;
+}
+
+function pvOffset(pv) {
+  if (pv < -0.4) return -10;
+  if (pv < -0.1) return -10 + (pv + 0.4) / 0.30 * 6;
+  if (pv < 0.3) return -4 + (pv + 0.1) / 0.40 * 8;
+  if (pv < 0.7) return 4 + (pv - 0.3) / 0.40 * 10;
+  return 14 + (pv - 0.7) / 0.30 * 12;
+}
+
+// ---- 原始高度 (数据驱动地形剖面) ----
+function computeRawHeight(biomeId, noise, x, z, climate) {
+  const bd = BIOME_DEFS[biomeId];
+  const tp = bd.terrain;
+  if (!climate) climate = getClimate(noise, x, z);
+
+  const cOff = continentalnessOffset(climate.continentalness);
+  const eFact = erosionFactor(climate.erosion);
+  const pOff = pvOffset(climate.pv);
+
+  let h = bd.baseH + cOff + pOff;
+
+  h += noise.fbm2D(x * 0.005, z * 0.005, 4) * bd.varH * eFact;
+  h += noise.fbm2D(x * 0.02, z * 0.02, 2) * tp.detailAmp * eFact;
+  h += noise.noise2D(x * 0.08, z * 0.08) * tp.microAmp;
+
+  if (tp.ridgedAmp > 0) {
+    h += noise.ridged2D(x * tp.ridgedFreq, z * tp.ridgedFreq, tp.ridgedOct) * tp.ridgedAmp * eFact;
+  }
+  if (tp.ridgedAmp2 > 0) {
+    h += noise.ridged2D(x * tp.ridgedFreq2, z * tp.ridgedFreq2, tp.ridgedOct2) * tp.ridgedAmp2 * eFact;
+  }
+
+  if (tp.volcanoCrater && h > bd.baseH + 10) {
+    const craterN = noise.noise2D(x * 0.02, z * 0.02);
+    if (craterN > -0.3) {
+      h -= (h - bd.baseH - 10) * 0.6;
+    }
+  }
+
+  if (tp.swampClamp) {
     h = Math.max(h, WATER_LEVEL - 1);
   }
-  const blendR = 6;
-  let totalH = h * 4;
-  let totalW = 4;
-  for (const [dx, dz] of [[-blendR, 0], [blendR, 0], [0, -blendR], [0, blendR]]) {
+
+  return Math.max(1, Math.min(C.CHUNK_HEIGHT - 5, h));
+}
+
+// ---- 地形高度 (8方向平滑过渡) ----
+export function getHeightAt(biomeId, noise, x, z) {
+  const blendR = 12;
+  const climate = getClimate(noise, x, z);
+  const h = computeRawHeight(biomeId, noise, x, z, climate);
+  let totalH = h * 12;
+  let totalW = 12;
+
+  const offsets = [
+    [-blendR, 0], [blendR, 0], [0, -blendR], [0, blendR],
+    [-blendR, -blendR], [blendR, -blendR],
+    [-blendR, blendR], [blendR, blendR],
+    [-blendR / 2, 0], [blendR / 2, 0],
+    [0, -blendR / 2], [0, blendR / 2],
+    [-blendR * 0.7, -blendR * 0.7], [blendR * 0.7, -blendR * 0.7],
+    [-blendR * 0.7, blendR * 0.7], [blendR * 0.7, blendR * 0.7],
+  ];
+
+  for (const [dx, dz] of offsets) {
     const nbid = getBiomeAt(noise, x + dx, z + dz);
-    const nbd = BIOME_DATA[nbid];
-    let nh = nbd.baseH + noise.fbm2D((x + dx) * 0.005, (z + dz) * 0.005, 4) * nbd.varH;
-    if (nbd.isMountain) nh += noise.ridged2D((x + dx) * 0.004, (z + dz) * 0.004, 4) * 14;
-    if (nbd.isSwamp) nh = Math.max(nh, WATER_LEVEL - 1);
-    totalH += nh;
-    totalW += 1;
+    const nh = computeRawHeight(nbid, noise, x, z, climate);
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    const w = smoothstep(1 - dist / (blendR * 1.8)) * 2;
+    totalH += nh * w;
+    totalW += w;
   }
+
   return Math.floor(totalH / totalW);
+}
+
+// ---- 地表方块过渡 ----
+function getBlendedSurface(noise, x, z, biomeId) {
+  const bd = BIOME_DEFS[biomeId];
+  let surface = bd.surface;
+  let sub = bd.sub;
+
+  const r = 5;
+  const neighbors = [
+    getBiomeAt(noise, x + r, z), getBiomeAt(noise, x - r, z),
+    getBiomeAt(noise, x, z + r), getBiomeAt(noise, x, z - r),
+    getBiomeAt(noise, x + r, z + r), getBiomeAt(noise, x - r, z - r),
+    getBiomeAt(noise, x + r, z - r), getBiomeAt(noise, x - r, z + r),
+  ];
+
+  let sandW = 0, grassW = 0, snowW = 0, myceliumW = 0, podzolW = 0;
+  for (const nbid of neighbors) {
+    const ns = BIOME_DEFS[nbid].surface;
+    if (ns === B.SAND) sandW++;
+    else if (ns === B.SNOW_BLOCK || ns === B.PACKED_ICE) snowW++;
+    else if (ns === B.MYCELIUM) myceliumW++;
+    else if (ns === B.PODZOL) podzolW++;
+    else if (ns === B.GRASS || ns === B.DIRT) grassW++;
+  }
+
+  const isSandy = surface === B.SAND;
+  const isGrassy = surface === B.GRASS;
+  const isSnowy = surface === B.SNOW_BLOCK || surface === B.PACKED_ICE;
+  const isMyc = surface === B.MYCELIUM;
+  const isPod = surface === B.PODZOL;
+
+  if (isSandy && grassW >= 3) { surface = B.DIRT; sub = B.DIRT; }
+  else if (isSandy && grassW >= 2) { sub = B.DIRT; }
+  else if (isGrassy && sandW >= 3) { surface = B.DIRT; sub = B.DIRT; }
+  else if (isGrassy && sandW >= 2) { surface = B.COARSE_DIRT; }
+  else if (isGrassy && snowW >= 3) { surface = B.DIRT; sub = B.DIRT; }
+  else if (isSnowy && grassW >= 3) { surface = B.DIRT; sub = B.DIRT; }
+  else if (isSnowy && grassW >= 2) { sub = B.DIRT; }
+  else if (isMyc && grassW >= 4) { surface = B.DIRT; }
+  else if (isPod && grassW >= 4) { surface = B.DIRT; }
+  else if (isGrassy && myceliumW >= 3) { surface = B.COARSE_DIRT; }
+  else if (isGrassy && podzolW >= 3) { surface = B.COARSE_DIRT; }
+
+  return { surface, sub };
+}
+
+// ---- 洞穴检测 ----
+function isCave(noise, x, y, z, surfaceH) {
+  if (y < 5 || y > surfaceH - 6) return false;
+  if (y <= WATER_LEVEL + 2) return false;
+
+  const cheese = noise.noise3D(x * 0.05, y * 0.05, z * 0.05);
+  if (cheese > 0.62) return true;
+
+  const n1 = noise.noise3D(x * 0.025, y * 0.025, z * 0.025);
+  const n2 = noise.noise3D(x * 0.025 + 100, y * 0.025 + 100, z * 0.025 + 100);
+  if (Math.abs(n1) + Math.abs(n2) < 0.12 && y < surfaceH - 8) return true;
+
+  return false;
 }
 
 // ---- 区块地形生成 ----
@@ -156,16 +237,58 @@ export function generateTerrain(chunk, noise) {
   const baseZ = chunk.cz * C.CHUNK_SIZE;
   const CS = C.CHUNK_SIZE;
   const CH = C.CHUNK_HEIGHT;
+  const CSS = CS * CS;
 
   for (let lz = 0; lz < CS; lz++) {
     for (let lx = 0; lx < CS; lx++) {
       const wx = baseX + lx;
       const wz = baseZ + lz;
       const biomeId = getBiomeAt(noise, wx, wz);
-      const bd = BIOME_DATA[biomeId];
+      const bd = BIOME_DEFS[biomeId];
+      const veg = bd.vegetation;
       chunk.biomeMap[lx + lz * CS] = biomeId;
-      const h = getHeightAt(biomeId, noise, wx, wz);
+
+      let h = getHeightAt(biomeId, noise, wx, wz);
+
+      const riverNoise = noise.fbm2D(wx * 0.003 + 1000, wz * 0.003 + 1000, 3);
+      const riverDist = Math.abs(riverNoise);
+      const widthVar = noise.noise2D(wx * 0.01 + 2000, wz * 0.01 + 2000) * 0.015;
+      const riverCenter = 0.012 + widthVar;
+      const riverEdge = 0.055 + widthVar * 2.5;
+      const isLandRiver = !veg.isOcean && biomeId !== C.BIOME.BEACH &&
+        !veg.isSwamp && !veg.isMountain;
+      let riverFactor = 1;
+      if (riverDist < riverEdge && isLandRiver) {
+        if (riverDist <= riverCenter) {
+          riverFactor = 0;
+        } else {
+          riverFactor = smoothstep((riverDist - riverCenter) / (riverEdge - riverCenter));
+        }
+        const depthVar = 2 + Math.floor((noise.noise2D(wx * 0.02 + 3000, wz * 0.02 + 3000) + 1) * 2);
+        const riverBed = WATER_LEVEL - depthVar;
+        h = riverBed + (h - riverBed) * riverFactor;
+      }
+
       chunk.heightMap[lx + lz * CS] = h;
+
+      const blended = getBlendedSurface(noise, wx, wz, biomeId);
+      let surfaceBlock = blended.surface;
+      let subBlock = blended.sub;
+      if (riverFactor < 0.3) { surfaceBlock = B.CLAY; subBlock = B.SAND; }
+      else if (riverFactor < 0.6) { surfaceBlock = B.SAND; subBlock = B.SAND; }
+
+      // 火山地表: 岩浆/黑曜石/岩浆块
+      if (veg.isVolcano) {
+        const vN = noise.noise2D(wx * 0.05, wz * 0.05);
+        if (h > bd.baseH + 5 && vN > 0.3) {
+          surfaceBlock = B.OBSIDIAN;
+        } else if (h > bd.baseH + 3 && vN > 0.1) {
+          surfaceBlock = B.MAGMA;
+        } else {
+          surfaceBlock = B.STONE;
+          subBlock = B.STONE;
+        }
+      }
 
       for (let y = 0; y < CH; y++) {
         let block = B.AIR;
@@ -173,34 +296,58 @@ export function generateTerrain(chunk, noise) {
           block = B.BEDROCK;
         } else if (y < h - 4) {
           block = bd.underground;
-          // 矿石
           if (y < 16 && noise.noise3D(wx * 0.1, y * 0.1, wz * 0.1) > 0.55) {
-            if (y < 8 && Math.random() < 0.3) block = B.DIAMOND_ORE;
-            else if (y < 24 && Math.random() < 0.4) block = B.GOLD_ORE;
+            const oreR = coordHash(wx, y, wz);
+            if (y < 8 && oreR < 0.3) block = B.DIAMOND_ORE;
+            else if (y < 24 && oreR < 0.55) block = B.GOLD_ORE;
             else block = B.IRON_ORE;
           } else if (noise.noise3D(wx * 0.08, y * 0.08, wz * 0.08) > 0.6) {
             block = B.COAL_ORE;
           }
         } else if (y < h - 1) {
-          block = bd.sub;
+          block = subBlock;
         } else if (y < h) {
-          block = bd.surface;
-          if (bd.canSnow && y >= WATER_LEVEL) block = B.SNOW_BLOCK;
+          block = surfaceBlock;
+          if (veg.canSnow && y >= WATER_LEVEL && riverFactor >= 0.6) block = B.SNOW_BLOCK;
+          if (h <= WATER_LEVEL && surfaceBlock !== B.SAND && surfaceBlock !== B.CLAY && surfaceBlock !== B.MAGMA && surfaceBlock !== B.OBSIDIAN) block = B.SAND;
         } else if (y <= WATER_LEVEL && y >= h) {
-          block = B.WATER;
+          if (veg.isVolcano && h > bd.baseH + 5) {
+            block = B.LAVA;
+          } else {
+            block = B.WATER;
+          }
         }
-        chunk.data[chunk._idx(lx, y, lz)] = block;
+        chunk.data[lx + lz * CS + y * CSS] = block;
       }
     }
   }
+
+  for (let lz = 0; lz < CS; lz++) {
+    for (let lx = 0; lx < CS; lx++) {
+      const wx = baseX + lx;
+      const wz = baseZ + lz;
+      const h = chunk.heightMap[lx + lz * CS];
+      const maxCarve = Math.min(h - 6, CH - 1);
+
+      for (let y = 5; y < maxCarve; y++) {
+        if (y <= WATER_LEVEL + 2) continue;
+        const idx = lx + lz * CS + y * CSS;
+        const cur = chunk.data[idx];
+        if (cur === B.AIR || cur === B.WATER || cur === B.BEDROCK || cur === B.LAVA) continue;
+        if (isCave(noise, wx, y, wz, h)) {
+          chunk.data[idx] = B.AIR;
+        }
+      }
+    }
+  }
+
   chunk.generated = true;
 }
 
-
-// ---- 树木最大半径 (用于跨区块溢出检测) ----
+// ---- 树木最大半径 ----
 const TREE_MAX_RADIUS = 3;
 
-// ---- 收集树的所有方块 (扁平数组: [wx, wy, wz, id, ...]) ----
+// ---- 收集树的所有方块 ----
 function collectTreeBlocks(x, y, z, type, rng) {
   const blocks = [];
   const set = (dx, dy, dz, id) => { blocks.push(x + dx, y + dy, z + dz, id); };
@@ -420,12 +567,44 @@ function collectTreeBlocks(x, y, z, type, rng) {
         for (let dz = -r; dz <= r; dz++)
           set(dx, dy, dz, rng.chance(0.5) ? B.RED_MUSHROOM_BLOCK : B.BROWN_MUSHROOM_BLOCK);
     }
+  } else if (type === 'redwood') {
+    const h = rng.int(18, 28);
+    for (let i = 0; i < h; i++) {
+      set(0, i, 0, B.LOG_OAK);
+      set(1, i, 0, B.LOG_OAK);
+      set(0, i, 1, B.LOG_OAK);
+      set(1, i, 1, B.LOG_OAK);
+    }
+    for (let dy = h - 6; dy <= h + 2; dy++) {
+      const r = dy >= h ? 2 : 4;
+      for (let dx = -r; dx <= r + 1; dx++)
+        for (let dz = -r; dz <= r + 1; dz++) {
+          if (dx >= 0 && dx <= 1 && dz >= 0 && dz <= 1 && dy < h) continue;
+          const d = Math.max(Math.abs(dx - 0.5), Math.abs(dz - 0.5));
+          if (d > r + 0.5) continue;
+          if (d > r - 0.5 && rng.chance(0.4)) continue;
+          set(dx, dy, dz, B.LEAVES_OAK);
+        }
+    }
+  } else if (type === 'petrified') {
+    const h = rng.int(4, 9);
+    for (let i = 0; i < h; i++) {
+      set(0, i, 0, rng.chance(0.5) ? B.STONE : B.COBBLESTONE);
+    }
+    if (rng.chance(0.4)) {
+      for (let dy = Math.floor(h * 0.6); dy <= h + 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++)
+          for (let dz = -1; dz <= 1; dz++)
+            if (rng.chance(0.5))
+              set(dx, dy, dz, B.ANDESITE);
+      }
+    }
   }
 
   return blocks;
 }
 
-// ---- 将收集的树方块写入世界 (扁平数组 [wx, wy, wz, id, ...]) ----
+// ---- 将收集的树方块写入世界 ----
 function commitTreeBlocks(world, srcChunk, blocks) {
   const srcCx = srcChunk.cx;
   const srcCz = srcChunk.cz;
@@ -473,7 +652,7 @@ function commitTreeBlocks(world, srcChunk, blocks) {
   }
 }
 
-// ---- 延迟补放: 新区块生成时, 写入之前溢出的树方块 ----
+// ---- 延迟补放 ----
 export function flushPendingTreeBlocks(world, chunk) {
   if (!world._pendingTreeBlocks || world._pendingTreeBlocks.size === 0) return;
   const key = chunk.cx + ',' + chunk.cz;
@@ -499,14 +678,13 @@ export function flushPendingTreeBlocks(world, chunk) {
   world._pendingTreeBlocks.delete(key);
 }
 
-// ---- 植被/装饰生成 (对标原版: 抖动网格 + 噪声密度 + 跨区块溢出) ----
+// ---- 植被/装饰生成 ----
 export function generateFeatures(world, chunk, noise) {
   const baseX = chunk.cx * C.CHUNK_SIZE;
   const baseZ = chunk.cz * C.CHUNK_SIZE;
   const CS = C.CHUNK_SIZE;
   const TREE_SPACING = 4;
 
-  // ---- 第一阶段: 树木 (抖动网格 + 噪声密度) ----
   const GRID_SIZE = 4;
   const placedTrees = [];
   const chunkRng = new RNG((chunk.cx * 73856093) ^ (chunk.cz * 19349663) ^ (world.seed * 83492791));
@@ -524,8 +702,9 @@ export function generateFeatures(world, chunk, noise) {
       const wx = baseX + lx;
       const wz = baseZ + lz;
       const biomeId = chunk.getBiome(lx, lz);
-      const bd = BIOME_DATA[biomeId];
-      if (!bd.treeType || bd.treeAttempts <= 0) continue;
+      const bd = BIOME_DEFS[biomeId];
+      const veg = bd.vegetation;
+      if (!veg.treeType || veg.treeAttempts <= 0) continue;
 
       const h = chunk.heightMap[lx + lz * CS];
       if (h <= WATER_LEVEL) continue;
@@ -533,10 +712,11 @@ export function generateFeatures(world, chunk, noise) {
       const surfaceBlock = chunk.getBlock(lx, h - 1, lz);
       if (surfaceBlock !== B.GRASS && surfaceBlock !== B.DIRT &&
           surfaceBlock !== B.PODZOL && surfaceBlock !== B.COARSE_DIRT &&
-          surfaceBlock !== B.SAND && surfaceBlock !== B.MYCELIUM) continue;
+          surfaceBlock !== B.SAND && surfaceBlock !== B.MYCELIUM &&
+          surfaceBlock !== B.STONE && surfaceBlock !== B.COBBLESTONE) continue;
 
       const densityNoise = (noise.noise2D(wx * 0.01, wz * 0.01) + 1) / 2;
-      const effectiveAttempts = bd.treeAttempts * (0.5 + densityNoise);
+      const effectiveAttempts = veg.treeAttempts * (0.5 + densityNoise);
       if (!cellRng.chance(effectiveAttempts / (CS / GRID_SIZE * CS / GRID_SIZE))) continue;
 
       let tooClose = false;
@@ -548,39 +728,94 @@ export function generateFeatures(world, chunk, noise) {
       }
       if (tooClose) continue;
 
-      const types = Array.isArray(bd.treeType) ? bd.treeType : [bd.treeType];
+      const types = Array.isArray(veg.treeType) ? veg.treeType : [veg.treeType];
       if (types.length === 0) continue;
       const treeType = types[cellRng.int(0, types.length - 1)];
       const treeRng = new RNG((wx * 73856093) ^ (wz * 19349663) ^ (h * 83492791));
 
-      const blocks = collectTreeBlocks(wx, h, wz, treeType, treeRng);
-      commitTreeBlocks(world, chunk, blocks);
+      const treeBlocks = collectTreeBlocks(wx, h, wz, treeType, treeRng);
+      commitTreeBlocks(world, chunk, treeBlocks);
       placedTrees.push([wx, wz]);
     }
   }
 
-  // ---- 第二阶段: 地面装饰 (逐格) ----
+  // 冰刺生成
+  const biomeCenter = chunk.getBiome(Math.floor(CS / 2), Math.floor(CS / 2));
+  if (BIOME_DEFS[biomeCenter].vegetation.isIceSpikes) {
+    for (let i = 0; i < 3; i++) {
+      const sx = chunkRng.int(2, CS - 3);
+      const sz = chunkRng.int(2, CS - 3);
+      const sh = chunk.heightMap[sx + sz * CS];
+      if (sh <= WATER_LEVEL) continue;
+      const spikeH = chunkRng.int(5, 15);
+      const baseR = chunkRng.int(1, 2);
+      const wx = baseX + sx;
+      const wz = baseZ + sz;
+      for (let dy = 0; dy < spikeH; dy++) {
+        const r = Math.max(0, baseR - Math.floor(dy * baseR / spikeH));
+        for (let dx = -r; dx <= r; dx++)
+          for (let dz = -r; dz <= r; dz++) {
+            if (Math.abs(dx) + Math.abs(dz) <= r + 1) {
+              world.setBlock(wx + dx, sh + dy, wz + dz, B.PACKED_ICE, false);
+            }
+          }
+      }
+    }
+  }
+
+  // 魔法森林荧光石
+  if (BIOME_DEFS[biomeCenter].vegetation.isEnchanted) {
+    for (let i = 0; i < 4; i++) {
+      const gx = chunkRng.int(1, CS - 2);
+      const gz = chunkRng.int(1, CS - 2);
+      const gh = chunk.heightMap[gx + gz * CS];
+      if (gh <= WATER_LEVEL) continue;
+      world.setBlock(baseX + gx, gh + 1, baseZ + gz, B.GLOWSTONE, false);
+    }
+  }
+
+  // 绿洲水池
+  if (BIOME_DEFS[biomeCenter].vegetation.isOasis) {
+    const ox = Math.floor(CS / 2);
+    const oz = Math.floor(CS / 2);
+    const oh = chunk.heightMap[ox + oz * CS];
+    if (oh > WATER_LEVEL - 2 && oh <= WATER_LEVEL + 2) {
+      for (let dx = -2; dx <= 2; dx++)
+        for (let dz = -2; dz <= 2; dz++) {
+          if (Math.abs(dx) + Math.abs(dz) <= 3) {
+            const lx = ox + dx;
+            const lz = oz + dz;
+            if (lx >= 0 && lx < CS && lz >= 0 && lz < CS) {
+              world.setBlock(baseX + lx, oh - 1, baseZ + lz, B.WATER, false);
+            }
+          }
+        }
+    }
+  }
+
+  // 逐格装饰
   for (let lz = 0; lz < CS; lz++) {
     for (let lx = 0; lx < CS; lx++) {
       const wx = baseX + lx;
       const wz = baseZ + lz;
       const biomeId = chunk.getBiome(lx, lz);
-      const bd = BIOME_DATA[biomeId];
+      const bd = BIOME_DEFS[biomeId];
+      const veg = bd.vegetation;
       const h = chunk.heightMap[lx + lz * CS];
       if (h <= WATER_LEVEL) continue;
 
       const rng = new RNG((wx * 73856093) ^ (wz * 19349663) ^ (h * 83492791));
 
-      if (bd.flowers.length > 0 && rng.chance(bd.flowerChance)) {
+      if (veg.flowers.length > 0 && rng.chance(veg.flowerChance)) {
         const surfaceBlock = chunk.getBlock(lx, h - 1, lz);
         if (surfaceBlock === B.GRASS || surfaceBlock === B.DIRT ||
             surfaceBlock === B.PODZOL || surfaceBlock === B.COARSE_DIRT) {
-          const flower = rng.pick(bd.flowers);
+          const flower = rng.pick(veg.flowers);
           world.setBlock(wx, h, wz, flower, false);
         }
       }
 
-      if (rng.chance(bd.grassChance)) {
+      if (rng.chance(veg.grassChance)) {
         const surfaceBlock = chunk.getBlock(lx, h - 1, lz);
         if (surfaceBlock === B.GRASS || surfaceBlock === B.DIRT ||
             surfaceBlock === B.PODZOL || surfaceBlock === B.COARSE_DIRT ||
@@ -589,7 +824,7 @@ export function generateFeatures(world, chunk, noise) {
         }
       }
 
-      if (bd.canSnow && rng.chance(0.3) && h > WATER_LEVEL + 5) {
+      if (veg.canSnow && rng.chance(0.3) && h > WATER_LEVEL + 5) {
         world.setBlock(wx, h, wz, B.SNOW, false);
       }
 
@@ -597,8 +832,12 @@ export function generateFeatures(world, chunk, noise) {
         world.setBlock(wx, h, wz, B.PUMPKIN, false);
       }
 
-      if (bd.isMushroom && rng.chance(0.05)) {
+      if (veg.isMushroom && rng.chance(0.05)) {
         world.setBlock(wx, h, wz, B.MUSHROOM, false);
+      }
+
+      if (veg.isWasteland && rng.chance(0.02)) {
+        world.setBlock(wx, h, wz, B.COBBLESTONE, false);
       }
     }
   }

@@ -21,10 +21,10 @@
     <div class="start-content">
       <h1 class="game-title">OurCraft</h1>
       <p class="game-subtitle">我的世界启发改版 · 西幻沙盒</p>
-      <div class="start-features">
-        <div class="feature-item">16种主世界生物群系</div>
+        <div class="start-features">
+        <div class="feature-item">32种主世界生物群系 (6种高山变种+西幻地形)</div>
         <div class="feature-item">5个维度 (主世界/地狱/末地/天堂/暮色森林)</div>
-        <div class="feature-item">17种西幻结构 (城镇/村庄/港口/公会/神庙...)</div>
+        <div class="feature-item">23种西幻结构 (城镇/龙巢/魔法塔/冰霜神殿...)</div>
         <div class="feature-item">21种实体 (动物/怪物/NPC/人类)</div>
         <div class="feature-item">完整方块破坏/放置/物品栏系统</div>
       </div>
@@ -50,8 +50,7 @@
         try {
           game = new Game(canvas);
           game.start();
-          window.tp = (cx, cz) => game._teleportToChunk(cx, cz);
-          window.water = () => { game._debugChunks(); };
+
         } catch (err) {
           console.error(err);
           const errDiv = document.createElement('div');

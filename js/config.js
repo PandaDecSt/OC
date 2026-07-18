@@ -41,7 +41,7 @@ export const DIM_NAMES = {
   4: '暮色森林',
 };
 
-// 生物群系 ID (主世界16种)
+// 生物群系 ID (主世界32种)
 export const BIOME = {
   PLAINS: 0,          // 平原
   FOREST: 1,          // 森林
@@ -51,7 +51,7 @@ export const BIOME = {
   JUNGLE: 5,          // 丛林
   SAVANNA: 6,         // 稀树草原
   SWAMP: 7,           // 沼泽
-  MOUNTAINS: 8,       // 山脉
+  STONY_PEAKS: 8,     // 石峰(圆顶山)
   OCEAN: 9,           // 海洋
   BEACH: 10,          // 海滩
   MUSHROOM: 11,       // 蘑菇岛
@@ -59,13 +59,34 @@ export const BIOME = {
   BIRCH_FOREST: 13,   // 白桦林
   DARK_FOREST: 14,    // 黑森林
   CHERRY_GROVE: 15,   // 樱花林
+  DEEP_OCEAN: 16,     // 深海
+  WARM_OCEAN: 17,     // 暖海
+  FROZEN_OCEAN: 18,   // 冻洋
+  MEADOW: 19,         // 草甸(山脚花海)
+  GROVE: 20,          // 树林山脚(云杉斜坡)
+  SNOWY_SLOPES: 21,   // 雪坡
+  JAGGED_PEAKS: 22,   // 尖峰(锯齿山)
+  FROZEN_PEAKS: 23,   // 冰封山峰
+  VOLCANO: 24,        // 火山
+  ENCHANTED_FOREST: 25, // 魔法森林
+  MISTY_HIGHLANDS: 26, // 迷雾高地
+  PETRIFIED_FOREST: 27, // 石化森林
+  OASIS: 28,          // 绿洲
+  ICE_SPIKES: 29,     // 冰刺平原
+  REDWOOD_FOREST: 30, // 红木林
+  WASTELAND: 31,      // 荒原
 };
 
 export const BIOME_NAMES = {
   0: '平原', 1: '森林', 2: '沙漠', 3: '针叶林',
   4: '苔原', 5: '丛林', 6: '稀树草原', 7: '沼泽',
-  8: '山脉', 9: '海洋', 10: '海滩', 11: '蘑菇岛',
+  8: '石峰', 9: '海洋', 10: '海滩', 11: '蘑菇岛',
   12: '繁花森林', 13: '白桦林', 14: '黑森林', 15: '樱花林',
+  16: '深海', 17: '暖海', 18: '冻洋',
+  19: '草甸', 20: '树林山脚', 21: '雪坡', 22: '尖峰',
+  23: '冰封山峰', 24: '火山', 25: '魔法森林', 26: '迷雾高地',
+  27: '石化森林', 28: '绿洲', 29: '冰刺平原', 30: '红木林',
+  31: '荒原',
 };
 
 // 结构 ID
@@ -86,6 +107,13 @@ export const STRUCT = {
   PYRAMID: 13,        // 沙漠金字塔
   WITCH_HUT: 14,      // 巫女小屋
   TAVERN: 15,         // 酒馆
+  OUTPOST: 16,        // 哨站
+  DRAGON_LAIR: 17,    // 龙巢
+  ENCHANTED_TOWER: 18, // 魔法塔
+  FROST_TEMPLE: 19,   // 冰霜神殿
+  TREEHOUSE: 20,      // 树屋
+  BATTLEFIELD: 21,    // 古战场
+  DESERT_WELL: 22,    // 沙漠水井
 };
 
 // 方块 ID (全局唯一)
