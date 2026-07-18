@@ -285,7 +285,13 @@ export class Game {
     const noMesh = info.chunks.filter(c => c.generated && !c.hasMesh);
     const emptyMesh = info.chunks.filter(c => c.hasMesh && c.opaqueVerts === 0 && c.transVerts === 0 && c.crossVerts === 0);
     const withMesh = info.chunks.filter(c => c.hasMesh && (c.opaqueVerts > 0 || c.transVerts > 0 || c.crossVerts > 0));
+    const waterChunks = info.chunks.filter(c => c.transVerts > 0);
     console.log(`With mesh: ${withMesh.length}, Generated but no mesh: ${noMesh.length}, Has mesh but 0 verts: ${emptyMesh.length}`);
+    if (waterChunks.length > 0) {
+      console.log('Water chunks:', waterChunks.map(c => `(${c.cx},${c.cz}) transVerts=${c.transVerts} worldX=${c.cx*16}~${c.cx*16+15} worldZ=${c.cz*16}~${c.cz*16+15}`));
+    } else {
+      console.log('No water chunks found');
+    }
     if (noMesh.length > 0) {
       console.log('Generated but no mesh:', noMesh.map(c => `(${c.cx},${c.cz}) d2=${c.d2}`));
     }
@@ -296,6 +302,15 @@ export class Game {
       `(${c.cx},${c.cz}) gen=${c.generated} dirty=${c.dirty} mesh=${c.hasMesh} verts=[${c.opaqueVerts},${c.transVerts},${c.crossVerts}]`
     ));
     console.groupEnd();
+  }
+
+  _teleportToChunk(cx, cz) {
+    const wx = cx * C.CHUNK_SIZE + 8;
+    const wz = cz * C.CHUNK_SIZE + 8;
+    const h = this.world.getHeightAt(wx, wz);
+    this.player.position.set(wx + 0.5, h + 2, wz + 0.5);
+    this.player.velocity.set(0, 0, 0);
+    console.log(`Teleported to chunk (${cx},${cz}), world pos (${wx},${h + 2},${wz})`);
   }
 
   _showDimMenu() {

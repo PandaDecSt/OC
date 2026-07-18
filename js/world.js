@@ -58,7 +58,14 @@ export class World {
 
     this.transMaterial = this._createAtlasMaterial(texture, {
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.4,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    this.glassMaterial = this._createAtlasMaterial(texture, {
+      transparent: true,
+      opacity: 1.0,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -78,6 +85,9 @@ export class World {
     uniforms.map = { value: texture };
     uniforms.uAtlasCols = { value: ATLAS_COLS };
     uniforms.uAtlasRows = { value: atlasRows };
+    if (options.opacity !== undefined) {
+      uniforms.opacity = { value: options.opacity };
+    }
 
     let vertexShader = lambert.vertexShader;
     vertexShader = vertexShader.replace(
@@ -120,7 +130,8 @@ export class World {
         );
         vec4 texelColor = texture2D(map, atlasUv);
 
-        diffuseColor *= texelColor;`
+        diffuseColor.rgb *= texelColor.rgb;
+        diffuseColor.a *= texelColor.a;`
     );
 
     return new THREE.ShaderMaterial({
@@ -253,12 +264,15 @@ export class World {
 
   _remeshAt(cx, cz) {
     const c = this.getChunk(cx, cz);
-    if (c) this._remesh(c);
+    if (c) {
+      c.dirty = true;
+      this._remesh(c);
+    }
   }
 
   _remesh(chunk) {
     if (!chunk.dirty) return;
-    chunk.buildMesh(this.material, this.transMaterial, this.crossMaterial);
+    chunk.buildMesh(this.material, this.transMaterial, this.glassMaterial, this.crossMaterial);
   }
 
   debugChunkStatus(pcx, pcz) {

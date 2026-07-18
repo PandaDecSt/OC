@@ -32,9 +32,9 @@
       <div class="start-hint">点击屏幕锁定鼠标 · WASD移动 · H传送维度</div>
     </div>
   </div>
-  <script type="module" src="js/game.js?v=3"></script>
+  <script type="module" src="js/game.js?v=4"></script>
   <script type="module">
-    import { Game } from './js/game.js?v=3';
+    import { Game } from './js/game.js?v=4';
 
     const startScreen = document.getElementById('start-screen');
     const startBtn = document.getElementById('start-btn');
@@ -50,6 +50,8 @@
         try {
           game = new Game(canvas);
           game.start();
+          window.tp = (cx, cz) => game._teleportToChunk(cx, cz);
+          window.water = () => { game._debugChunks(); };
         } catch (err) {
           console.error(err);
           const errDiv = document.createElement('div');

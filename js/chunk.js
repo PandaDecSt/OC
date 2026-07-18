@@ -63,12 +63,13 @@ export class Chunk {
     return this.world.getBlock(wx, ly, wz);
   }
 
-  buildMesh(material, transMaterial, crossMaterial) {
+  buildMesh(material, transMaterial, glassMaterial, crossMaterial) {
     this.dirty = false;
     this._clearMeshes();
 
     const op = { pos: [], norm: [], uv: [], col: [], idx: [], texIdx: [] };
     const tr = { pos: [], norm: [], uv: [], col: [], idx: [], texIdx: [] };
+    const gl = { pos: [], norm: [], uv: [], col: [], idx: [], texIdx: [] };
     const cr = { pos: [], norm: [], uv: [], col: [], idx: [] };
 
     const CS = C.CHUNK_SIZE, CH = C.CHUNK_HEIGHT;
@@ -88,7 +89,7 @@ export class Chunk {
     }
 
     for (let f = 0; f < 6; f++) {
-      this._greedyFace(op, tr, f);
+      this._greedyFace(op, tr, gl, f);
     }
 
     if (op.idx.length > 0) {
@@ -99,13 +100,17 @@ export class Chunk {
       this.meshTransparent = this._createGreedyMesh(tr, transMaterial);
       this.group.add(this.meshTransparent);
     }
+    if (gl.idx.length > 0) {
+      this.meshGlass = this._createGreedyMesh(gl, glassMaterial);
+      this.group.add(this.meshGlass);
+    }
     if (cr.idx.length > 0) {
       this.meshCross = this._createMesh(cr, crossMaterial);
       this.group.add(this.meshCross);
     }
   }
 
-  _greedyFace(op, tr, faceIdx) {
+  _greedyFace(op, tr, gl, faceIdx) {
     const CS = C.CHUNK_SIZE, CH = C.CHUNK_HEIGHT;
     const face = FACES[faceIdx];
     const [dx, dy, dz] = face.dir;
@@ -153,7 +158,10 @@ export class Chunk {
           if (!render) continue;
 
           const texIdx = getFaceTex(id, faceIdx);
-          mask[v * uSize + u] = blk.liquid ? -(texIdx + 1) : (texIdx + 1);
+          let maskVal = texIdx + 1;
+          if (blk.transparent) maskVal += 10000;
+          else if (!blk.opaque) maskVal = -maskVal;
+          mask[v * uSize + u] = maskVal;
         }
       }
 
@@ -183,8 +191,9 @@ export class Chunk {
           }
 
           const isTransparent = val < 0;
-          const texIdx = Math.abs(val) - 1;
-          const target = isTransparent ? tr : op;
+          const isGlass = val > 10000;
+          const texIdx = Math.abs(isGlass ? val - 10000 : val) - 1;
+          const target = isGlass ? gl : (isTransparent ? tr : op);
           this._addGreedyQuad(target, faceIdx, d, u, v, w, h, texIdx);
           u += w;
         }
@@ -315,7 +324,7 @@ export class Chunk {
   }
 
   _clearMeshes() {
-    for (const key of ['meshOpaque', 'meshTransparent', 'meshCross']) {
+    for (const key of ['meshOpaque', 'meshTransparent', 'meshGlass', 'meshCross']) {
       if (this[key]) {
         this[key].geometry.dispose();
         this.group.remove(this[key]);
