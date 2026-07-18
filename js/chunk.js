@@ -1,47 +1,17 @@
-// ============================================================
-// OurCraft - 区块系统 (体素数据 + 网格生成)
-// ============================================================
 import * as THREE from 'three';
 import * as C from './config.js';
 import { BLOCKS, getFaceTex, ATLAS_COLS, TEX_COUNT } from './blocks.js';
 
 const _atlasRows = Math.ceil(TEX_COUNT / ATLAS_COLS) || 1;
 
-// 面定义: dir, 4个角(局部坐标+UV), 阴影系数
 const FACES = [
-  { // 0: +X 东
-    dir: [1, 0, 0],
-    corners: [[1,0,1,0,0],[1,0,0,1,0],[1,1,0,1,1],[1,1,1,0,1]],
-    shade: 0.6,
-  },
-  { // 1: -X 西
-    dir: [-1, 0, 0],
-    corners: [[0,0,0,0,0],[0,0,1,1,0],[0,1,1,1,1],[0,1,0,0,1]],
-    shade: 0.6,
-  },
-  { // 2: +Y 顶
-    dir: [0, 1, 0],
-    corners: [[0,1,1,0,0],[1,1,1,1,0],[1,1,0,1,1],[0,1,0,0,1]],
-    shade: 1.0,
-  },
-  { // 3: -Y 底
-    dir: [0, -1, 0],
-    corners: [[0,0,0,0,0],[1,0,0,1,0],[1,0,1,1,1],[0,0,1,0,1]],
-    shade: 0.5,
-  },
-  { // 4: +Z 南
-    dir: [0, 0, 1],
-    corners: [[0,0,1,0,0],[1,0,1,1,0],[1,1,1,1,1],[0,1,1,0,1]],
-    shade: 0.8,
-  },
-  { // 5: -Z 北
-    dir: [0, 0, -1],
-    corners: [[1,0,0,0,0],[0,0,0,1,0],[0,1,0,1,1],[1,1,0,0,1]],
-    shade: 0.8,
-  },
+  { dir: [1, 0, 0], shade: 0.6 },
+  { dir: [-1, 0, 0], shade: 0.6 },
+  { dir: [0, 1, 0], shade: 1.0 },
+  { dir: [0, -1, 0], shade: 0.5 },
+  { dir: [0, 0, 1], shade: 0.8 },
+  { dir: [0, 0, -1], shade: 0.8 },
 ];
-
-const ROWS_CACHE = {};
 
 export class Chunk {
   constructor(world, cx, cz) {
@@ -83,13 +53,11 @@ export class Chunk {
     return this.biomeMap[lx + lz * C.CHUNK_SIZE];
   }
 
-  // 获取方块 (世界坐标, 用于网格生成时检查邻居)
   _getNeighborBlock(lx, ly, lz) {
     if (ly < 0) return C.B.BEDROCK;
     if (ly >= C.CHUNK_HEIGHT) return C.B.AIR;
     if (lx >= 0 && lx < C.CHUNK_SIZE && lz >= 0 && lz < C.CHUNK_SIZE)
       return this.data[this._idx(lx, ly, lz)];
-    // 跨区块
     const wx = this.cx * C.CHUNK_SIZE + lx;
     const wz = this.cz * C.CHUNK_SIZE + lz;
     return this.world.getBlock(wx, ly, wz);
@@ -97,15 +65,13 @@ export class Chunk {
 
   buildMesh(material, transMaterial, crossMaterial) {
     this.dirty = false;
-    // 清除旧网格
     this._clearMeshes();
 
-    const op = { pos: [], norm: [], uv: [], col: [], idx: [] };
-    const tr = { pos: [], norm: [], uv: [], col: [], idx: [] };
+    const op = { pos: [], norm: [], uv: [], col: [], idx: [], texIdx: [] };
+    const tr = { pos: [], norm: [], uv: [], col: [], idx: [], texIdx: [] };
     const cr = { pos: [], norm: [], uv: [], col: [], idx: [] };
 
     const CS = C.CHUNK_SIZE, CH = C.CHUNK_HEIGHT;
-
 
     for (let y = 0; y < CH; y++) {
       for (let z = 0; z < CS; z++) {
@@ -114,75 +80,183 @@ export class Chunk {
           if (id === C.B.AIR) continue;
           const blk = BLOCKS[id];
           if (!blk) continue;
-
           if (blk.cross) {
             this._addCross(cr, x, y, z, id);
-            continue;
-          }
-
-          for (let f = 0; f < 6; f++) {
-            const face = FACES[f];
-            const nb = this._getNeighborBlock(x + face.dir[0], y + face.dir[1], z + face.dir[2]);
-            const nbBlock = BLOCKS[nb];
-            if (!nbBlock) continue;
-
-            let render;
-            if (blk.opaque) {
-              render = !nbBlock.opaque;
-            } else {
-              // 非不透明方块: 仅在邻居为空气或不同类型非不透明方块时渲染面
-              render = nb === C.B.AIR || (nb !== id && !nbBlock.opaque);
-            }
-            if (!render) continue;
-
-            // 液体→透明网格, 其他→不透明网格(配合alphaTest)
-            const target = blk.liquid ? tr : op;
-            this._addFace(target, x, y, z, f, id, face);
           }
         }
       }
     }
 
+    for (let f = 0; f < 6; f++) {
+      this._greedyFace(op, tr, f);
+    }
+
     if (op.idx.length > 0) {
-      this.meshOpaque = this._createMesh(op, material);
+      this.meshOpaque = this._createGreedyMesh(op, material);
       this.group.add(this.meshOpaque);
     }
     if (tr.idx.length > 0) {
-      this.meshTransparent = this._createMesh(tr, transMaterial);
+      this.meshTransparent = this._createGreedyMesh(tr, transMaterial);
       this.group.add(this.meshTransparent);
     }
     if (cr.idx.length > 0) {
       this.meshCross = this._createMesh(cr, crossMaterial);
       this.group.add(this.meshCross);
     }
-
   }
 
-  _addFace(target, x, y, z, faceIdx, blockId, face) {
-    const texIdx = getFaceTex(blockId, faceIdx);
-    const col = texIdx % ATLAS_COLS;
-    const row = Math.floor(texIdx / ATLAS_COLS);
-    const rows = _atlasRows;
-    // 纹理在图集中的UV (flipY=false, V从上往下)
-    const u0 = col / ATLAS_COLS;
-    const v0 = row / (rows || 1);
-    const du = 1 / ATLAS_COLS;
-    const dv = 1 / (rows || 1);
+  _greedyFace(op, tr, faceIdx) {
+    const CS = C.CHUNK_SIZE, CH = C.CHUNK_HEIGHT;
+    const face = FACES[faceIdx];
+    const [dx, dy, dz] = face.dir;
 
-    const base = target.pos.length / 3;
+    let mainAxis, uAxis, vAxis, mainSize, uSize, vSize;
+    if (dx !== 0) {
+      mainAxis = 0; uAxis = 2; vAxis = 1;
+      mainSize = CS; uSize = CS; vSize = CH;
+    } else if (dy !== 0) {
+      mainAxis = 1; uAxis = 0; vAxis = 2;
+      mainSize = CH; uSize = CS; vSize = CS;
+    } else {
+      mainAxis = 2; uAxis = 0; vAxis = 1;
+      mainSize = CS; uSize = CS; vSize = CH;
+    }
+
+    const mask = new Int16Array(uSize * vSize);
+
+    for (let d = 0; d < mainSize; d++) {
+      mask.fill(0);
+
+      for (let v = 0; v < vSize; v++) {
+        for (let u = 0; u < uSize; u++) {
+          const pos = [0, 0, 0];
+          pos[mainAxis] = d;
+          pos[uAxis] = u;
+          pos[vAxis] = v;
+          const [x, y, z] = pos;
+
+          const id = this.data[this._idx(x, y, z)];
+          if (id === C.B.AIR) continue;
+          const blk = BLOCKS[id];
+          if (!blk || blk.cross) continue;
+
+          const nb = this._getNeighborBlock(x + dx, y + dy, z + dz);
+          const nbBlock = BLOCKS[nb];
+          if (!nbBlock) continue;
+
+          let render;
+          if (blk.opaque) {
+            render = !nbBlock.opaque;
+          } else {
+            render = nb === C.B.AIR || (nb !== id && !nbBlock.opaque);
+          }
+          if (!render) continue;
+
+          const texIdx = getFaceTex(id, faceIdx);
+          mask[v * uSize + u] = blk.liquid ? -(texIdx + 1) : (texIdx + 1);
+        }
+      }
+
+      for (let v = 0; v < vSize;) {
+        let u = 0;
+        while (u < uSize) {
+          const val = mask[v * uSize + u];
+          if (val === 0) { u++; continue; }
+
+          let w = 1;
+          while (u + w < uSize && mask[v * uSize + u + w] === val) w++;
+
+          let h = 1;
+          while (v + h < vSize) {
+            let ok = true;
+            for (let k = 0; k < w; k++) {
+              if (mask[(v + h) * uSize + u + k] !== val) { ok = false; break; }
+            }
+            if (!ok) break;
+            h++;
+          }
+
+          for (let dv = 0; dv < h; dv++) {
+            for (let du = 0; du < w; du++) {
+              mask[(v + dv) * uSize + u + du] = 0;
+            }
+          }
+
+          const isTransparent = val < 0;
+          const texIdx = Math.abs(val) - 1;
+          const target = isTransparent ? tr : op;
+          this._addGreedyQuad(target, faceIdx, d, u, v, w, h, texIdx);
+          u += w;
+        }
+        v++;
+      }
+    }
+  }
+
+  _addGreedyQuad(target, faceIdx, d, u0, v0, w, h, texIdx) {
+    const face = FACES[faceIdx];
+    const [dx, dy, dz] = face.dir;
     const s = face.shade;
+    const dPos = (dx + dy + dz) > 0 ? d + 1 : d;
+    const base = target.pos.length / 3;
 
-    for (const [cx, cy, cz, lu, lv] of face.corners) {
-      target.pos.push(x + cx, y + cy, z + cz);
-      target.norm.push(face.dir[0], face.dir[1], face.dir[2]);
-      target.uv.push(u0 + lu * du, v0 + (1 - lv) * dv);
+    let corners;
+    if (faceIdx === 0) {
+      corners = [
+        [dPos, v0, u0 + w, 0, 0],
+        [dPos, v0, u0, w, 0],
+        [dPos, v0 + h, u0, w, h],
+        [dPos, v0 + h, u0 + w, 0, h],
+      ];
+    } else if (faceIdx === 1) {
+      corners = [
+        [dPos, v0, u0, 0, 0],
+        [dPos, v0, u0 + w, w, 0],
+        [dPos, v0 + h, u0 + w, w, h],
+        [dPos, v0 + h, u0, 0, h],
+      ];
+    } else if (faceIdx === 2) {
+      corners = [
+        [u0, dPos, v0 + h, 0, 0],
+        [u0 + w, dPos, v0 + h, w, 0],
+        [u0 + w, dPos, v0, w, h],
+        [u0, dPos, v0, 0, h],
+      ];
+    } else if (faceIdx === 3) {
+      corners = [
+        [u0, dPos, v0, 0, 0],
+        [u0 + w, dPos, v0, w, 0],
+        [u0 + w, dPos, v0 + h, w, h],
+        [u0, dPos, v0 + h, 0, h],
+      ];
+    } else if (faceIdx === 4) {
+      corners = [
+        [u0, v0, dPos, 0, 0],
+        [u0 + w, v0, dPos, w, 0],
+        [u0 + w, v0 + h, dPos, w, h],
+        [u0, v0 + h, dPos, 0, h],
+      ];
+    } else {
+      corners = [
+        [u0 + w, v0, dPos, 0, 0],
+        [u0, v0, dPos, w, 0],
+        [u0, v0 + h, dPos, w, h],
+        [u0 + w, v0 + h, dPos, 0, h],
+      ];
+    }
+
+    for (const [cx, cy, cz, lu, lv] of corners) {
+      target.pos.push(cx, cy, cz);
+      target.norm.push(dx, dy, dz);
+      target.uv.push(lu, lv);
       target.col.push(s, s, s);
+      target.texIdx.push(texIdx);
     }
     target.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
 
   _addCross(target, x, y, z, blockId) {
-    const texIdx = getFaceTex(blockId, 4); // 用侧面纹理
+    const texIdx = getFaceTex(blockId, 4);
     const col = texIdx % ATLAS_COLS;
     const row = Math.floor(texIdx / ATLAS_COLS);
     const rows = _atlasRows;
@@ -192,10 +266,9 @@ export class Chunk {
     const dv = 1 / (rows || 1);
 
     const s = 1.0;
-    // 两个交叉四边形
     const quads = [
-      [[0,0,0],[1,0,1],[1,1,1],[0,1,0]],
-      [[1,0,0],[0,0,1],[0,1,1],[1,1,0]],
+      [[0, 0, 0], [1, 0, 1], [1, 1, 1], [0, 1, 0]],
+      [[1, 0, 0], [0, 0, 1], [0, 1, 1], [1, 1, 0]],
     ];
     for (const q of quads) {
       const base = target.pos.length / 3;
@@ -223,7 +296,23 @@ export class Chunk {
     const mesh = new THREE.Mesh(geo, material);
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    return mesh;  }
+    return mesh;
+  }
+
+  _createGreedyMesh(data, material) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(data.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(data.norm, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(data.uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(data.col, 3));
+    geo.setAttribute('aTexIdx', new THREE.Float32BufferAttribute(data.texIdx, 1));
+    geo.setIndex(data.idx);
+    geo.computeBoundingBox();
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    return mesh;
+  }
 
   _clearMeshes() {
     for (const key of ['meshOpaque', 'meshTransparent', 'meshCross']) {

@@ -31,9 +31,14 @@ export class World {
     this.pendingChunks = [];
     this._pendingSet = new Set();
     this.maxLoadsPerFrame = 2;
-    this._pendingUnloads = new Map(); // key -> timestamp
-    this._UNLOAD_DELAY = 5.0; // seconds before actual unload
+    this._pendingUnloads = new Map();
+    this._UNLOAD_DELAY = 5.0;
     this.maxUnloadsPerFrame = 2;
+    this._frameBudget = 4;
+    this._lastPlayerCX = 0;
+    this._lastPlayerCZ = 0;
+    this._playerDirX = 0;
+    this._playerDirZ = 0;
     this.time = 0;
     this._storageCache = new Map();
     this._initMaterials();
@@ -47,16 +52,11 @@ export class World {
     texture.flipY = false;
     texture.colorSpace = THREE.SRGBColorSpace;
 
-    this.material = new THREE.MeshLambertMaterial({
-      map: texture,
-      vertexColors: true,
-      alphaTest: 0.15,
+    this.material = this._createAtlasMaterial(texture, {
       side: THREE.FrontSide,
     });
 
-    this.transMaterial = new THREE.MeshLambertMaterial({
-      map: texture,
-      vertexColors: true,
+    this.transMaterial = this._createAtlasMaterial(texture, {
       transparent: true,
       opacity: 0.72,
       depthWrite: false,
@@ -68,6 +68,70 @@ export class World {
       vertexColors: true,
       alphaTest: 0.15,
       side: THREE.DoubleSide,
+    });
+  }
+
+  _createAtlasMaterial(texture, options = {}) {
+    const atlasRows = Math.ceil(TEX_COUNT / ATLAS_COLS);
+    const lambert = THREE.ShaderLib.lambert;
+    const uniforms = THREE.UniformsUtils.clone(lambert.uniforms);
+    uniforms.map = { value: texture };
+    uniforms.uAtlasCols = { value: ATLAS_COLS };
+    uniforms.uAtlasRows = { value: atlasRows };
+
+    let vertexShader = lambert.vertexShader;
+    vertexShader = vertexShader.replace(
+      '#include <uv_pars_vertex>',
+      `varying vec2 vUv;
+      varying float vTexIdx;`
+    );
+    vertexShader = vertexShader.replace(
+      '#include <uv_vertex>',
+      `vUv = uv;`
+    );
+    vertexShader = vertexShader.replace(
+      'void main() {',
+      `attribute float aTexIdx;
+      void main() {
+      vTexIdx = aTexIdx;`
+    );
+
+    let fragmentShader = lambert.fragmentShader;
+    fragmentShader = fragmentShader.replace(
+      '#include <uv_pars_fragment>',
+      `varying vec2 vUv;
+      varying float vTexIdx;`
+    );
+    fragmentShader = fragmentShader.replace(
+      '#include <map_pars_fragment>',
+      `uniform sampler2D map;
+      uniform float uAtlasCols;
+      uniform float uAtlasRows;`
+    );
+    fragmentShader = fragmentShader.replace(
+      '#include <map_fragment>',
+      `float ti = floor(vTexIdx + 0.5);
+        float col = mod(ti, uAtlasCols);
+        float row = floor(ti / uAtlasCols);
+        vec2 localUv = vec2(fract(vUv.x), 1.0 - fract(vUv.y));
+        vec2 atlasUv = vec2(
+          (col + localUv.x) / uAtlasCols,
+          (row + localUv.y) / uAtlasRows
+        );
+        vec4 texelColor = texture2D(map, atlasUv);
+
+        diffuseColor *= texelColor;`
+    );
+
+    return new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader,
+      fragmentShader,
+      lights: true,
+      fog: true,
+      vertexColors: true,
+      alphaTest: 0.15,
+      ...options,
     });
   }
 
@@ -193,9 +257,8 @@ export class World {
   }
 
   _remesh(chunk) {
-    if (chunk.dirty) {
-      chunk.buildMesh(this.material, this.transMaterial, this.crossMaterial);
-    }
+    if (!chunk.dirty) return;
+    chunk.buildMesh(this.material, this.transMaterial, this.crossMaterial);
   }
 
   debugChunkStatus(pcx, pcz) {
@@ -235,14 +298,21 @@ export class World {
     const pcz = Math.floor(playerZ / C.CHUNK_SIZE);
     const RD = C.RENDER_DISTANCE;
 
-    // 收集需要加载的区块
+    if (this._lastPlayerCX !== pcx || this._lastPlayerCZ !== pcz) {
+      this._playerDirX = pcx - this._lastPlayerCX;
+      this._playerDirZ = pcz - this._lastPlayerCZ;
+      this._lastPlayerCX = pcx;
+      this._lastPlayerCZ = pcz;
+    }
+
     for (let dz = -RD; dz <= RD; dz++) {
       for (let dx = -RD; dx <= RD; dx++) {
         const d2 = dx * dx + dz * dz;
         if (d2 > RD * RD) continue;
         const cx = pcx + dx, cz = pcz + dz;
         if (!this.getChunk(cx, cz) && !this._pendingSet.has(this.key(cx, cz))) {
-          this.pendingChunks.push([cx, cz, d2]);
+          const dirBonus = (dx * this._playerDirX + dz * this._playerDirZ) * -0.5;
+          this.pendingChunks.push([cx, cz, d2 + dirBonus]);
           this._pendingSet.add(this.key(cx, cz));
           const dataLen = C.CHUNK_SIZE * C.CHUNK_HEIGHT * C.CHUNK_SIZE;
           Storage.preloadChunk(this.seed, this.dimension, cx, cz, dataLen, this._storageCache);
@@ -251,9 +321,10 @@ export class World {
     }
     this.pendingChunks.sort((a, b) => a[2] - b[2]);
 
-    // 加载区块 (每帧限制)
+    const t0 = performance.now();
     let loaded = 0;
     while (loaded < this.maxLoadsPerFrame && this.pendingChunks.length > 0) {
+      if (performance.now() - t0 > this._frameBudget) break;
       const [cx, cz] = this.pendingChunks.shift();
       this._pendingSet.delete(this.key(cx, cz));
       if (this.getChunk(cx, cz)) continue;
@@ -263,24 +334,22 @@ export class World {
       loaded++;
     }
 
-    // 重新网格化脏区块
     let meshCount = 0;
     for (const chunk of this.chunks.values()) {
       if (chunk.dirty && meshCount < 8) {
+        if (performance.now() - t0 > this._frameBudget) break;
         this._remesh(chunk);
         meshCount++;
       }
     }
 
-    // 标记远区块为待卸载
-    const ul = RD + 2;
+    const ul = Math.floor(RD * 1.5);
     for (const [k, chunk] of this.chunks) {
       if (Math.abs(chunk.cx - pcx) > ul || Math.abs(chunk.cz - pcz) > ul) {
         if (!this._pendingUnloads.has(k)) {
           this._pendingUnloads.set(k, this.time);
         }
       } else {
-        // 回到范围内，取消待卸载
         this._pendingUnloads.delete(k);
       }
     }
@@ -405,10 +474,23 @@ export class World {
   }
 
   updateEntities(dt, player) {
+    const pcx = Math.floor(player.position.x / C.CHUNK_SIZE);
+    const pcz = Math.floor(player.position.z / C.CHUNK_SIZE);
+    const entityTickRange = C.RENDER_DISTANCE - 1;
+    const entityTickRange2 = entityTickRange * entityTickRange;
+
     for (const e of this.entityList) {
-      e.update(dt, this, player);
+      if (e.aiType === 'projectile') {
+        e.update(dt, this, player);
+        continue;
+      }
+      const ecx = Math.floor(e.position.x / C.CHUNK_SIZE);
+      const ecz = Math.floor(e.position.z / C.CHUNK_SIZE);
+      const dx = ecx - pcx, dz = ecz - pcz;
+      if (dx * dx + dz * dz <= entityTickRange2) {
+        e.update(dt, this, player);
+      }
     }
-    // 清理死亡实体
     for (let i = this.entityList.length - 1; i >= 0; i--) {
       const e = this.entityList[i];
       if (e.dead) this.removeEntity(e.id);
@@ -451,4 +533,6 @@ export class World {
     this._pendingUnloads.clear();
     this._storageCache.clear();
   }
+
+  destroy() {}
 }
